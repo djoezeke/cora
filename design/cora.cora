@@ -5,6 +5,22 @@
 /** Nested /** Block Comment **/ **/
 /*! Nested Doc /** Block Comment **/ **/
 
+// ---------------------------------------------------------------------------
+// Control Flow 
+// ---------------------------------------------------------------------------
+
+if (num < 5) {
+    // lower
+} else if (num == 5) {
+    // mid
+} else {
+    // higher
+}
+
+let condition: bool = true ;
+let number = if (condition) {return 5;} else {return 6;};
+let number = condition ? 5 : 6;
+
 import "std::fmt::{print, println}";
 import "std::io";
 import "std::process";
@@ -90,6 +106,18 @@ func Double(n int) -> int {
 f := LogDecorate(Double)
 
 f(5)
+
+// ---------------------------------------------------------------------------
+// Storing Values with Variables
+// ---------------------------------------------------------------------------
+
+let a := 5; // infered
+
+let a : u32 = 5; // immutable
+mut a: u32 = 5; // mutable
+const a: u32 = 5; // constant
+let mut a: u32 = 5; // mutable
+let const a: u32 = 5; // constant
 
 // ---------------------------------------------------------------------------
 // Custom-size ints and floats
@@ -527,4 +555,74 @@ pub struct Stack<T> {
         self.capacity = self.capacity * 2;
         self.items.reserve(self.capacity);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Macros
+// ---------------------------------------------------------------------------
+
+// Used as an expression.
+let x = vec!(1,2,3);
+
+// Used as a statement.
+println!("Hello!");
+
+// Used in a pattern.
+macro pat {
+    ($i:ident) => (Some($i))
+}
+
+if let pat!(x) = Some(1) {
+    assert_eq!(x, 1);
+}
+
+// Used in a type.
+macro tuple {
+    { $A:ty, $B:ty } => { ($A, $B) };
+}
+
+type N2 = Tuple!(i32, i32);
+
+// Used as an item.
+thread_local!(static FOO: RefCell<u32> = RefCell::new(1));
+
+// Used as an associated item.
+macro const_maker {
+    ($t:ty, $v:tt) => { const CONST: $t = $v; };
+}
+
+trait T {
+const_maker!{i32, 7}
+}
+
+// Macro calls within macros.
+macro example {
+    () => { println!("Macro call in a macro!") };
+}
+
+// Outer macro `example` is expanded, then inner macro `println` is 
+expanded.
+example!();
+
+// ---------------------------------------------------------------------------
+// Meta 
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Function 
+// ---------------------------------------------------------------------------
+
+func main() -> void {
+    println!("Hello, world!");
+    another_function();
+}
+
+func another_function() -> void {
+    println!("Another function.");
+}
+
+extern "C" func add(a: u32, b: u32) -> u32 {}
+
+unsafe extern "C" func add<T: Numeric>(a: T, b: T) -> T {
+
 }

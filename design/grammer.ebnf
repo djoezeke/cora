@@ -87,8 +87,6 @@ ascii-letter            = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H"
                         | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x"
                         | "y" | "z" ;
 
-lifetime                = "'", identifier ;
-
 (* --- keywords ------------------------------------------------------------ *)
 
 keyword                 = "let" | "mut" | "const" | "func"
@@ -194,6 +192,12 @@ character-literal       = "'", ( character | escape-sequence ), "'",
 string-literal          = [ "r" | "c" ], '"', { string-character }, '"',
                           [ encoding-suffix ] ;
 
+raw-string-literal       = "r", '"',
+byte-string-literal      = 
+raw-byte-string-literal  = 
+c-string-literal         = 
+raw-string-literal       = 
+
 string-character        = ? any source character except '"' and newline ?
                         | escape-sequence ;
 
@@ -210,8 +214,11 @@ escape-sequence         = "\\",
                             hexadecimal-digit, hexadecimal-digit,
                             hexadecimal-digit, hexadecimal-digit ) ;
 
-encoding-suffix         = ( "u" | "i" ),
+builtin-encoding-suffix = ( "u" | "i" ),
                           ( "8" | "16" | "32" | "64" | "128" ) ;
+
+encoding-suffix          = builtin-encoding-suffix
+                        | type-alias-suffix ;
 
 (*
    Literal suffixes are type aliases, not a closed set.  `1u`, `1u32`,
@@ -224,8 +231,12 @@ encoding-suffix         = ( "u" | "i" ),
 
 comment                 = line-comment
                         | doc-line-comment
+                        | doc-inner-line-comment
+                        | doc-outer-line-comment
                         | block-comment
-                        | doc-block-comment ;
+                        | doc-block-comment
+                        | doc-inner-block-comment
+                        | doc-outer-block-comment ;
 
 line-comment            = "//", { ? any character except a line terminator ? },
                           [ line-terminator ] ;
@@ -282,7 +293,7 @@ declaration-decorator   = attribute
                         | annotation
                         | visibility ;
 
-visibility              = "pub" | "public" | "private" | "protected" ;
+visibility              = "pub" ;
 
 declaration-core        = module-declaration
                         | import-declaration
@@ -298,8 +309,7 @@ declaration-core        = module-declaration
                         | enum-declaration
                         | macro-declaration ;
 
-compile-time-specifier  = "comptime" | "constexpr"
-                        | "consteval" | "constinit" ;
+compile-time-specifier  = "comptime" ;
 
 concept-declaration     = "concept", identifier, [ generic-parameter-list ],
                           "=", constraint-expression, ";" ;
@@ -370,7 +380,6 @@ directive-declaration   = annotation, ";" ;
 
 type                    = reference-type
                         | raw-pointer-type
-                        | owned-type
                         | qualified-type
                         | constrained-auto-type
                         | prefix-slice-type
@@ -379,11 +388,9 @@ type                    = reference-type
                         | "(", type, ")"
                         | postfix-type ;
 
-reference-type          = "&", [ lifetime ], [ "mut" ], type ;
+reference-type          =  "&", [ "const" | "mut" ], type ;
 
 raw-pointer-type        = "*", [ "const" | "mut" ], type ;
-
-owned-type              = ( "own" | "box" | "weak" | "shared" ), type ;
 
 qualified-type          = "const", type
                         | "typename", ( type-path | reflection-splice ) ;
@@ -493,8 +500,6 @@ const-generic-parameter = "const", identifier, ":", type,
                         | [ "const" ], type, identifier,
                           [ "=", expression ] ;
 
-lifetime-parameter      = lifetime ;
-
 parameter-pack-parameter = [ "typename" | "class" ], "...", [ identifier ],
                            [ ":", type ], [ "=", type ]
                          | "...", identifier, [ ":", type ]
@@ -591,11 +596,6 @@ function-qualifier      = compile-time-specifier
                         | "extern", [ string-literal ]
                         | "unsafe"
                         | "async"
-                        | "virtual"
-                        | "override"
-                        | "abstract"
-                        | "final"
-                        | "friend"
                         | "explicit"
                         | "noexcept", [ "(", [ expression ], ")" ] ;
 
@@ -701,7 +701,7 @@ typed-variable-template-binding = [ "const" ], type, identifier,
    6. Structs, unions, enums, and inheritance
    ========================================================================== *)
 
-struct-declaration      = ( "struct" | "class" ), identifier,
+struct-declaration      = "struct" , identifier,
                           [ generic-parameter-list ],
                           [ requires-clause ],
                           [ ":", base-type-list ],
@@ -716,8 +716,7 @@ struct-member           = access-specifier
                         | field-declaration
                         | declaration ;
 
-access-specifier        = ( "pub" | "public" | "private"
-                          | "protected" ), ":" ;
+access-specifier        = "pub", ":" ;
 
 friend-declaration      = "friend",
                           ( function-declaration
