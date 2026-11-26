@@ -274,7 +274,7 @@ punctuator              = "(" | ")" | "[" | "]" | "{" | "}"
    ========================================================================== *)
 
 declaration             = { declaration-decorator }, [ template-head ],
-                          declaration-core ;
+                          [ requires-clause ], declaration-core ;
 
 template-head           = "template", [ "<", [ generic-parameter-list ], ">" ] ;
 
@@ -457,7 +457,10 @@ inline-union-type       = "union", "{", { union-member }, "}" ;
 inline-enum-type        = "enum", [ ":", type ],
                           "{", { enumerator }, "}" ;
 
-base-type-list          = type-path, { ",", type-path } ;
+base-type-list          = base-type, { ",", base-type } ;
+
+base-type               = [ "public" | "private" | "protected"
+                          | "virtual" ], type-path ;
 
 (* ==========================================================================
    4. Generic parameters, arguments, and constraints
@@ -556,8 +559,9 @@ where-predicate         = ( identifier | type ), ":", constraint
      parameter pack is written `typename... Args`, `Args... args`, or
      `const Args&... args`.
    - `concept Name = ...;` declares a named constraint.  `requires` may
-     introduce a constraint before the return type, after the parameter list,
-     or after the return type.  `where` remains the native Cora spelling.
+     introduce a constraint after a `template` head, before a class base
+     list or enum underlying type, before a function return type, or after
+     the return type.  `where` remains the native Cora spelling.
    - In expression position, a generic argument list is recognized only when
      the `<` is adjacent to the preceding path segment and the matching `>` is
      followed by a call, member access, or initializer delimiter.  Thus
@@ -576,6 +580,7 @@ function-declaration    = { function-qualifier }, "func", [ receiver ],
                           [ requires-clause ],
                           [ "->", type ],
                           [ where-clause ],
+                          [ requires-clause ],
                           [ pure-specifier ],
                           function-body ;
 
@@ -686,28 +691,41 @@ typed-variable-template-binding = [ "const" ], type, identifier,
 
 (*
    `const func` is a const-qualified member function, not a constant named
-   `func`.  `comptime` before `func` is a function qualifier; `comptime`
-   before `let`, `const`, `mut`, a typed binding, or `:=` is a compile-time
-   variable declaration.  `let`/`mut` bindings accept both `=` and `:=`.
+   `func`.  `comptime` before `func` is a function qualifier; `comptime`,
+   `constexpr`, `consteval`, or `constinit` before `let`, `const`, `mut`, a
+   typed binding, a variable template, or `:=` is a compile-time declaration.
+   `let`/`mut` bindings accept both `=` and `:=`.
 *)
 
 (* ==========================================================================
    6. Structs, unions, enums, and inheritance
    ========================================================================== *)
 
-struct-declaration      = "struct", identifier,
+struct-declaration      = ( "struct" | "class" ), identifier,
                           [ generic-parameter-list ],
+                          [ requires-clause ],
                           [ ":", base-type-list ],
+                          [ requires-clause ],
                           [ where-clause ],
                           struct-body, [ ";" ] ;
 
 struct-body             = "{", { struct-member }, "}" ;
 
-struct-member           = field-declaration | declaration ;
+struct-member           = access-specifier
+                        | friend-declaration
+                        | field-declaration
+                        | declaration ;
+
+access-specifier        = ( "pub" | "public" | "private"
+                          | "protected" ), ":" ;
+
+friend-declaration      = "friend",
+                          ( function-declaration
+                          | type-path, ";" ) ;
 
 field-declaration       = { field-decorator }, [ visibility ],
-                          [ "static" ], [ "comptime" ], [ "const" ],
-                          identifier, ":", type,
+                          [ "static" ], [ compile-time-specifier ],
+                          [ "const" ], identifier, ":", type,
                           [ "=", expression ],
                           [ "," | ";" ] ;
 
@@ -715,14 +733,20 @@ field-decorator         = attribute | annotation | "mutable" ;
 
 union-declaration       = "union", identifier,
                           [ generic-parameter-list ],
+                          [ requires-clause ],
                           [ where-clause ],
                           "{", { union-member }, "}", [ ";" ] ;
 
-union-member            = field-declaration | declaration ;
+union-member            = access-specifier
+                        | friend-declaration
+                        | field-declaration
+                        | declaration ;
 
 enum-declaration        = "enum", identifier,
                           [ generic-parameter-list ],
+                          [ requires-clause ],
                           [ ":", type ],
+                          [ requires-clause ],
                           [ where-clause ],
                           "{", { enumerator }, "}", [ ";" ] ;
 
@@ -773,7 +797,7 @@ macro-declaration       = "macro", [ macro-kind ], identifier, [ "!" ],
                           [ "->", type ],
                           macro-body ;
 
-macro-kind              = "func" | "attribute" | "pattern" ;
+macro-kind              = "func" | "attribute" | "annotation" | "pattern" ;
 
 macro-parameters        = "(", [ macro-parameter-list ], ")" ;
 
@@ -835,9 +859,10 @@ token                   = identifier
    8. Attributes and annotations
    ========================================================================== *)
 
-attribute               = "[[", attribute-content, "]]" ;
+attribute               = "[[", [ attribute-entry,
+                          { ",", attribute-entry }, [ "," ] ], "]]" ;
 
-attribute-content       = "=", expression
+attribute-entry         = "=", expression
                         | attribute-name,
                           [ "(", [ attribute-argument-list ], ")" ] ;
 
@@ -848,7 +873,14 @@ attribute-argument-list = attribute-argument,
 
 attribute-argument      = [ identifier, "=" ], expression ;
 
-annotation              = "@", annotation-name,
+annotation              = hash-annotation | at-annotation ;
+
+hash-annotation         = "#[", [ annotation-entry,
+                          { ",", annotation-entry }, [ "," ] ], "]" ;
+
+at-annotation           = "@", annotation-entry ;
+
+annotation-entry        = annotation-name,
                           [ "(", [ annotation-argument-list ], ")" ] ;
 
 annotation-name         = path-expression ;
@@ -862,12 +894,21 @@ annotation-argument     = [ identifier, "=" ], expression ;
    Two metadata forms are distinguished:
 
    - Attributes are compiler or library metadata written with double square
-     brackets: `[[nodiscard]]`, `[[repr(C)]]`, `[[deprecated("...")]]`,
+     brackets.  A bracket may contain a comma-separated list:
+     `[[nodiscard]]`, `[[repr(C)]]`, `[[pure, nothrow,
+     nodiscard("reason")]]`, `[[deprecated("...")]]`,
      `[[link_name("malloc")]]`.  `[[= expression]]` is the structured
      annotation form.
-   - Annotations are compile-time directives or procedural attribute macros:
-     `@derive(Json)`, `@cfg(feature = "reflection")`, `@inline`.  A standalone
+   - Annotations are compile-time directives or procedural attribute macros
+     written with a hash and square brackets: `#[derive(Json)]`,
+     `#[cfg(feature = "reflection")]`, `#[inline]`,
+     `#[skip(), json::rename("name")]`.  A bracket may contain a
+     comma-separated list; an entry may use an empty argument list (`skip()`),
+     a qualified name (`json::rename`), or named arguments.  A standalone
      annotation followed by `;` is a directive declaration.
+
+   The older `@derive(Json)` spelling is retained as `at-annotation` for
+   compatibility, but new source uses `#[...]`.
 *)
 
 (* ==========================================================================
@@ -911,12 +952,13 @@ expression-statement    = expression, statement-terminator ;
 selection-statement     = if-statement
                         | match-statement ;
 
-if-statement            = [ compile-time-specifier ], "if", "(",
-                          if-header, ")", statement,
-                          [ "else", statement ] ;
+if-statement            = [ compile-time-specifier ], "if",
+                          [ compile-time-specifier ],
+                          ( "(", if-header, ")" | compile-time-specifier ),
+                          statement, [ "else", statement ] ;
 
 if-header               = [ initializer-clause, ";" ],
-                          ( expression | "comptime" ) ;
+                          ( expression | compile-time-specifier ) ;
 
 initializer-clause      = variable-binding-list | expression ;
 
@@ -924,8 +966,14 @@ match-statement         = match-expression, ";" ;
 
 (* --- iteration ----------------------------------------------------------- *)
 
-iteration-statement     = while-statement
+iteration-statement     = template-for-statement
+                        | while-statement
                         | for-statement ;
+
+template-for-statement  = "template", "for", "(",
+                          [ compile-time-specifier ], [ "const" ],
+                          type, identifier, ":", expression, ")",
+                          statement ;
 
 while-statement         = [ compile-time-specifier ], "while", "(",
                           if-header, ")", statement ;
@@ -981,9 +1029,12 @@ static-assert-statement = "static_assert", "(", expression,
    `if comptime`, `while comptime`, `for comptime (...)`, and
    `comptime { ... }` are accepted.  `if (comptime)` and `while (comptime)`
    are the branch-selection forms used inside compile-time functions.
-   `unsafe("audit note") { ... }` attaches an audit string to the block.
-   `break` and `continue` may name an enclosing label; `goto` requires a
-   matching identifier label in the same function body.
+   `if constexpr (...)`, `if consteval`, and `comptime if (...)` are
+   accepted as compile-time selection forms.  `template for (...)` iterates
+   over a reflection expansion set at compile time.  `unsafe("audit note")
+   { ... }` attaches an audit string to the block.  `break` and `continue`
+   may name an enclosing label; `goto` requires a matching identifier label
+   in the same function body.
 
    A `statement-terminator` is an explicit semicolon, or a line break before
    the next token, or the closing `}` of the enclosing block.  This is the
@@ -1070,6 +1121,12 @@ assignment-operator     = "=" | ":="
                         | "+=" | "-=" | "*=" | "/=" | "%="
                         | "&=" | "|=" | "^=" | "<<=" | ">>="
                         | ".=" ;
+
+binary-operator         = "+" | "-" | "*" | "/" | "%"
+                        | "<<" | ">>"
+                        | "&" | "|" | "^" | "&&" | "||"
+                        | "==" | "!=" | "<" | ">" | "<=" | ">="
+                        | "<=>" | "??" | ".." | "..=" ;
 
 range-expression        = conditional-expression,
                           [ ( ".." | "..=" ),
@@ -1167,6 +1224,7 @@ primary-expression      = literal
                         | path-expression
                         | "self" | "this" | "super" | "Self"
                         | "(", [ expression-list ], ")"
+                        | fold-expression
                         | array-expression
                         | struct-initializer
                         | block-expression
@@ -1176,11 +1234,34 @@ primary-expression      = literal
                         | closure-expression
                         | bracket-closure-expression
                         | reflection-expression
+                        | requires-expression
                         | macro-invocation
                         | compile-time-expression
                         | unsafe-expression
                         | intrinsic-expression
                         | syntax-expression ;
+
+fold-expression         = "(", expression, binary-operator, "...",
+                          [ binary-operator, expression ], ")"
+                        | "(", "...", binary-operator, expression, ")"
+                        | "(", expression, "...", ")" ;
+
+requires-expression     = "requires", [ "(", [ parameter-list ], ")" ],
+                          "{", { requirement }, "}" ;
+
+requirement             = simple-requirement
+                        | type-requirement
+                        | compound-requirement
+                        | nested-requirement ;
+
+simple-requirement      = expression, ";" ;
+
+type-requirement        = "typename", type, ";" ;
+
+compound-requirement    = "{", expression, "}", [ "noexcept" ],
+                          [ "->", constraint ], ";" ;
+
+nested-requirement      = "requires", constraint, ";" ;
 
 expression-list         = expression, { ",", expression }, [ "," ] ;
 
@@ -1227,7 +1308,9 @@ match-arm-body          = expression | block-expression ;
 
 function-expression     = "func", [ generic-parameter-list ], "(",
                           [ parameter-list ], ")",
+                          [ requires-clause ],
                           [ "->", type ],
+                          [ where-clause ],
                           ( block-expression | expression ) ;
 
 closure-expression      = "|", [ closure-parameter-list ], "|",
@@ -1241,8 +1324,14 @@ closure-parameter       = [ "mut" ], identifier, [ ":", type ] ;
 bracket-closure-expression = "[", [ capture-list ], "]",
                           [ generic-parameter-list ], "(",
                           [ parameter-list ], ")",
+                          [ closure-qualifier ],
+                          [ requires-clause ],
                           [ "->", type ],
+                          [ where-clause ],
                           ( block-expression | expression ) ;
+
+closure-qualifier       = "mutable" | "const"
+                        | compile-time-specifier | "noexcept" ;
 
 capture-list            = capture, { ",", capture }, [ "," ] ;
 
@@ -1273,6 +1362,7 @@ unsafe-expression       = "unsafe", [ "(", expression, ")" ],
 
 intrinsic-expression    = ( "sizeof" | "alignof" ),
                           "(", ( expression | type ), ")"
+                        | "sizeof", "...", "(", expression, ")"
                         | "offsetof", "(", type, ",", identifier, ")" ;
 
 syntax-expression       = "syntax", macro-delimiter ;
@@ -1338,21 +1428,26 @@ tool-directive          = "//", "cora:", ? directive text ? ;
    ========================================================================== *)
 
 (*
-   The keyword list is closed: `fn`, `var`, `module`, `public`, and
-   `constexpr` are not reserved.  `constexpr` is accepted as a contextual
-   spelling of `comptime`; `virtual`, `override`, `fallthrough`, `self`,
-   `Self`, `this`, `super`, and the builtin operation names are contextual
-   keywords rather than reserved words.
+   The keyword list is closed: `fn`, `var`, `module`, and `public` are not
+   reserved.  `public`, `private`, and `protected` are contextual visibility
+   spellings; `public` is an alias for `pub`.  `class` is a contextual alias
+   for `struct`.  `constexpr`, `consteval`, and `constinit` are contextual
+   compile-time spellings.  `virtual`, `override`, `abstract`, `final`,
+   `friend`, `operator`, `template`, `concept`, `requires`, `typename`,
+   `auto`, `fallthrough`, `self`, `Self`, `this`, `super`, and the builtin
+   operation names are contextual keywords rather than reserved words.
 
-   The old `fn`/`var`/`module`/`public` aliases are not part of the surface
-   grammar.  A tool may diagnose them as deprecated identifier spellings, but
-   they introduce no additional productions.
+   The old `fn`/`var`/`module` aliases are not part of the surface grammar.
+   A tool may diagnose them as deprecated identifier spellings, but they
+   introduce no additional productions.
 
    The mixed C/C++ spellings retained in `design/cora.cora` as comparison
    material (`std::vector`, `std::cout`, `static_cast`, C-style
-   `void f(T x)` declarations, `T x;` declarations, and `name Type`
-   parameters) are not productions of Cora.  New source uses the forms
-   defined in this grammar.
+   `void f(T x)` declarations, `T x;` declarations) are not productions of
+   Cora.  A C-style `name Type` parameter (`func f(n int)`) is accepted as a
+   compatibility form in parameter lists, but new source uses `name: Type`.
+   The legacy `@annotation` spelling is accepted for annotations; new source
+   uses `#[annotation]`.
 *)
 
 (* ==========================================================================
@@ -1369,8 +1464,10 @@ tool-directive          = "//", "cora:", ? directive text ? ;
    4. `own`, `move`, and `borrow` are checked by the ownership pass.  A move
       invalidates the source binding; a shared borrow (`&T`) may not mutate;
       a mutable borrow (`&mut T`) is exclusive for its lifetime.
-   5. `[[= expression]]` annotations and parameters of an attribute macro
-      must be evaluable during compilation.
+   5. Attribute arguments, `[[= expression]]` entries, and annotation
+      arguments must be evaluable during compilation.  Each name in an
+      attribute or annotation list must resolve to a declared attribute,
+      annotation, or procedural macro.
    6. `for (comptime ...)` requires an expansion set produced by the
       reflection API (`meta::nonstatic_data_members_of`, etc.).
    7. Generic arguments must satisfy their declared bounds and where
@@ -1387,4 +1484,26 @@ tool-directive          = "//", "cora:", ? directive text ? ;
        of the type expected by that function.
    11. A `macro` rule must expand to a balanced token tree.  A procedural
        macro body must produce a value of its declared return type.
+   12. Every `concept` declaration must be a well-formed constraint, and every
+       type argument must satisfy the concepts, bounds, `requires` clauses,
+       and `where` predicates that constrain it.
+   13. An explicit or partial specialization must be more specialized than the
+       primary template, must repeat the primary template's parameter shape,
+       and must be declared after the primary template in the same scope.
+   14. `public`, `private`, and `protected` access specifiers and per-member
+       visibility control name lookup.  A private or protected member may only
+       be named where the access rules permit it; `friend` declarations grant
+       the named function or type access to the declaring type's non-public
+       members.
+   15. An overloaded operator function must have the arity and parameter shape
+       required by its operator, and at least one operand must be a
+       user-defined type.  A conversion operator must name a type different
+       from the enclosing type.
+   16. A fold expression must contain exactly one unexpanded parameter pack.
+       A pack expansion must be inside a template that declares the pack.
+   17. `template for (...)` requires an expansion set produced by the
+       reflection API, just like `for (comptime ...)`.
+   18. A `hash-annotation` (`#[...]`) list is expanded left to right.  An
+       annotation that rewrites an item must produce a well-formed item of the
+       same declaration category.
 *)
