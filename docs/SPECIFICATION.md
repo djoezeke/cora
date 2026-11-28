@@ -303,6 +303,7 @@
 - the implementation strategy of a compiler, linker, or runtime, except where the observable behavior of a program depends on it;
 - the package manager's user interface, the build system's command-line syntax, or the documentation generator's output format, except where these affect the conformance of a program;
 - the behavior of a program that executes undefined behavior (§7.11), which this specification deliberately leaves unconstrained;
+- the behavior of a program that executes undefined behavior (§7.11), which this specification deliberately leaves unconstrained;
 - the performance characteristics of a compiled program, except where a program's correctness depends on a specified ordering or atomicity guarantee.
 
   1.1.4 This specification **SHALL** be the single authoritative reference for the meaning of a Forge program. Where this specification and any other document (including tutorials, reference manuals, and compiler documentation) disagree, this specification **SHALL** prevail, except that an implementation's documentation of its implementation-defined choices (§2.4) is authoritative for those choices.

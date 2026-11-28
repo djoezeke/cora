@@ -1,3 +1,7 @@
+// ---------------------------------------------------------------------------
+// Comments
+// ---------------------------------------------------------------------------
+
 // Line Comment
 //! Line Doc Comment
 /** Block Comment **/
@@ -5,9 +9,98 @@
 /** Nested /** Block Comment **/ **/
 /*! Nested Doc /** Block Comment **/ **/
 
+let lucky_number := 7u32; // I'm feeling lucky today
+
+// I'm feeling lucky today
+const lucky_number := 7;
+
+// ---------------------------------------------------------------------------
+// Hello World
+// ---------------------------------------------------------------------------
+import "std::io::{cout, cin}";
+
+func main() -> void {
+
+    let name := cin::readln();
+    cout::writeln("Hello, {}!",name);
+}
+
+// ---------------------------------------------------------------------------
+// Variables and Mutability
+// ---------------------------------------------------------------------------
+
+func main() -> void {
+    let mut x := 5;
+    x = 6;
+}
+
+// ---------------------------------------------------------------------------
+// Primitive Data Types
+// ---------------------------------------------------------------------------
+
+// integer types
+
+// floating-point types
+let x := 2.0; // f64
+let y: f32 = 3.0; // f32
+
+// charater types
+let c := 'z';
+let z: char = 'ℤ'; // with explicit type annotation
+let heart_eyed_cat := '😻';
+
+// boolean types
+let t := true;
+let f: bool = false; // with explicit type annotation
+
+// ---------------------------------------------------------------------------
+// Compound Data Types
+// ---------------------------------------------------------------------------
+
+// tuple type
+let tup := (500, 6.4, 1);
+let tuple: (i32, f64, u8) = (500, 6.4, 1);
+let (x, y, z) := tuple;
+let five_hundred := x[0];
+let six_point_four = x[1];
+
+// array type
+let a := [1, 2, 3];
+let arr : i32[] = [1, 2, 3, 4, 5];
+let array : i32[5] = [1, 2, 3, 4, 5];
+let first = arr[0];
+let second = arr[1];
+
+// ---------------------------------------------------------------------------
+// Functions
+// ---------------------------------------------------------------------------
+
+func main() -> void {
+    let x := another_function();
+}
+
+func another_function() -> i32 {
+    return 20;
+}
+
+func plus1(x: i32) -> i32{
+    return x + 1;
+}
+
+func plus_two(x: i32) -> i32{
+    return x + 2;
+}
+
+func add(x: i32, y: u32) -> u32{
+    return x + y;
+}
+
+
 // ---------------------------------------------------------------------------
 // Control Flow 
 // ---------------------------------------------------------------------------
+
+let number := 3;
 
 if (num < 5) {
     // lower
@@ -17,9 +110,372 @@ if (num < 5) {
     // higher
 }
 
+// using if in let statement
 let condition: bool = true ;
-let number = if (condition) {return 5;} else {return 6;};
-let number = condition ? 5 : 6;
+let number := if (condition) {return 5;} else {return 6;};
+let number: i32 = condition ? 5 : 6;
+
+// ---------------------------------------------------------------------------
+// Loops 
+// ---------------------------------------------------------------------------
+
+func main() -> void {
+    let mut number := 3;
+    while (number != 0) {
+        println("{number}!");
+        number -= 1;
+    }
+    println("LIFTOFF!!!");
+
+    let a: u32[5] = [10, 20, 30, 40, 50];
+    let mut index = 0;
+    while (index < 5) {
+        println("the value is: {}", a[index]);
+        index += 1;
+    }
+}
+
+func main() {
+    let a = [10, 20, 30, 40, 50];
+    for (element in a) {
+        println("the value is: {element}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Structures 
+// ---------------------------------------------------------------------------
+
+struct User {
+    active: bool,
+    username: u8[],
+    email: u8[],
+    sign_in_count: u64,
+}
+
+func main() -> void {
+    let user1 := User {
+        active: true,
+        username: "someusername123",
+        email: "someone@example.com",
+        sign_in_count: 1,
+    };
+
+    user1.email = "anotheremail@example.com";
+
+    let user2: User = {
+        active: user1.active,
+        username: user1.username,
+        email: "another@example.com",
+        sign_in_count: user1.sign_in_count,
+    };
+}
+
+func build_user(email: u8[], username: u8[]) -> User {
+    return User {
+        active: true,
+        username: username,
+        email: email,
+        sign_in_count: 1,
+    }
+}
+
+// Tuple Structs
+struct Color(i32, i32, i32);
+struct Point(i32, i32, i32);
+
+fn main() {
+    let black := Color(0, 0, 0);
+    let origin := Point(0, 0, 0);
+}
+
+// struct with method
+
+struct Rectangle {
+    width: u32,
+    height: u32,
+
+    using Self = Rectangle;
+
+    func(self: &Rectangle) area() -> u32 {
+        return self.width * self.height;
+    }
+
+    func(self: *Rectangle) area() -> u32 {
+        return self->width * self->height;
+    }
+
+    func square(size: u32) -> Self {
+        return Self {
+            width: size,
+            height: size,
+        };
+    }
+}
+
+func main() -> void {
+    let rect1 = Rectangle {
+        width: 30,
+        height: 50,
+    };
+
+    println(
+        "The area of the rectangle is {} square pixels.",
+        rect1.area()
+    );
+}
+
+struct IpAddr {
+    kind: IpAddrKind,
+    address: str,
+
+    enum IpAddrKind {
+        V4,
+        V6,
+    }
+
+}
+
+ let home := IpAddr {
+        kind: IpAddrKind::V4,
+        address: "127.0.0.1",
+    };
+
+let loopback: IpAddr = IpAddr {
+        kind: IpAddrKind::V6,
+        address: "::1",
+    };
+
+// ---------------------------------------------------------------------------
+// Enums 
+// ---------------------------------------------------------------------------
+
+enum IpAddrKind {
+    V4,
+    V6,
+}
+
+enum Tag : u8 {
+    start,
+    word = 23,
+    none,
+}
+
+let six := IpAddrKind::V6;
+let four: IpAddrKind = IpAddrKind::V4;
+
+enum IpAddr {
+    V4(str),
+    V6(str),
+}
+
+let home := IpAddr::V4("127.0.0.1");
+let loopback := IpAddr::V6("::1");
+
+enum IpAddr {
+    V4(u8, u8, u8, u8),
+    V6(str),
+}
+
+let home = IpAddr::V4(127, 0, 0, 1);
+let loopback = IpAddr::V6("::1");
+
+struct Ipv4Addr {
+    // --snip--
+}t
+
+struct Ipv6Addr {
+    // --snip--
+}
+
+enum IpAddr {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+}
+
+enum Message {
+    Quit,
+    Move { x: i32, y: i32 },
+    Write(u8[]),
+    ChangeColor(i32, i32, i32),
+
+    func(m: &Message) call() {
+        // method body would be defined here
+    }
+}
+
+let m := Message::Write("hello");
+m.call();
+
+// ---------------------------------------------------------------------------
+// The match Control Flow Construct 
+// ---------------------------------------------------------------------------
+
+enum Coin {
+    Penny,
+    Nickel,
+    Dime,
+    Quarter,
+}
+
+fn value_in_cents(coin: Coin) -> u8 {
+    match (coin) {
+        Coin::Penny => {
+            println!("Lucky penny!");
+            1
+        }
+        Coin::Nickel => 5,
+        Coin::Dime => 10,
+        Coin::Quarter => 25,
+    }
+}
+
+enum UsState {
+    Alabama,
+    Alaska,
+    // --snip--
+
+    func(self: &UsState) existed_in(year: u16) -> bool {
+        match self {
+            UsState::Alabama => return (year >= 1819),
+            UsState::Alaska => return (year >= 1959),
+            // -- snip --
+        }
+    }
+}
+
+enum Coin {
+    Penny,
+    Nickel,
+    Dime,
+    Quarter(UsState),
+}
+
+fn value_in_cents(coin: Coin) -> u8 {
+    match coin {
+        Coin::Penny => return 1,
+        Coin::Nickel => return 5,
+        Coin::Dime => return 10,
+        Coin::Quarter(state) => {
+            println("State quarter from {state:?}!");
+            return 25;
+        }
+    }
+}
+
+let x := value_in_cents(Coin::Quarter(UsState::Alaska));
+
+let dice_roll := 9;
+match (dice_roll) {
+    3 => add_fancy_hat(),
+    7 => remove_fancy_hat(),
+    other => move_player(other),
+}
+
+func add_fancy_hat() {}
+func remove_fancy_hat() {}
+func move_player(num_spaces: u8) {}
+
+let dice_roll = 9;
+match dice_roll {
+    3 => add_fancy_hat(),
+    7 => remove_fancy_hat(),
+    ... => reroll(),
+}
+
+fn add_fancy_hat() {}
+fn remove_fancy_hat() {}
+fn reroll() {}
+
+// ---------------------------------------------------------------------------
+// Generics 
+// ---------------------------------------------------------------------------
+
+// generic function
+func largest<T>(list: &T[]) -> &T {
+    let mut largest = &list[0];
+    for item in list {
+        if item > largest {
+            largest = item;
+        }
+    }
+    return largest;
+}
+
+fn main() {
+    let number_list := [34, 50, 25, 100, 65];
+    let result = largest(&number_list);
+    println("The largest number is {result}");
+
+    let char_list := ['y', 'm', 'a', 'q'];
+    let result = largest(&char_list);
+    println("The largest char is {result}");
+}
+
+// generic struct
+struct Point<T, U> {
+    x: T,
+    y: U,
+}
+
+fn main() {
+    let both_integer = Point { x: 5, y: 10 };
+    let both_float = Point { x: 1.0, y: 4.0 };
+    let integer_and_float = Point { x: 5, y: 4.0 };
+}
+
+struct Point<T> {
+    x: T,
+    y: T,
+}
+
+struct Point<U32> {
+    x: T,
+    y: T,
+}
+
+// Generic Enum
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+
+// ---------------------------------------------------------------------------
+// Closures 
+// ---------------------------------------------------------------------------
+
+let add = [](a: u32, b: u32) -> u32 {
+    return a + b;
+}
+
+let sum2and3 := add(2, 3);
+
+// ---------------------------------------------------------------------------
+// Generators 
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Iterators 
+// ---------------------------------------------------------------------------
+// iter()
+// next()
+
+// ---------------------------------------------------------------------------
+// OOP : Objects 
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// OOP : Encapsulation 
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// OOP : Inheritance 
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// OOP : Polymorphism 
+// ---------------------------------------------------------------------------
 
 import "std::fmt::{print, println}";
 import "std::io";
