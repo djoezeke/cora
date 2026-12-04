@@ -36,7 +36,17 @@
 | `LICENSE` | Apache-2.0 license | Present |
 | `.clang-format` | Formatting rules for changed C++ | Present |
 | `.clang-tidy` | Static analysis rules | Present |
+| `.gitignore` | Ignores `.cora-cache/`, `.cora-build/`, and C++ build output | Present |
 | `.gitmodules` | Dependency submodules | Present |
+| `build.cora` | Cora-level build/test/bench entry point | Proposed |
+| `cmake/` | CMake modules, toolchain files, packaging | Proposed |
+| `builtin/` | Compiler-owned prelude, harnesses, runtime, build API, libc shims | Proposed |
+| `lib/core/`, `lib/cora/` | Cora standard library | Present |
+| `packages/` | First-party packages released through the registry | Proposed |
+| `tests/projects/` | End-to-end Cora project fixtures | Proposed |
+| `benchmarks/` | Compiler and language benchmarks | Proposed |
+| `share/cora/targets/` | Built-in target descriptors | Proposed |
+| `share/cora/sysroot/` | Generated/installed sysroot | Proposed |
 
 ## Public headers (`include/cora/`)
 
@@ -204,6 +214,13 @@
 | `include/cora/Driver/BuildPlan.h` | Request/plan/unit/matrix | S00 (proposed) |
 | `include/cora/Driver/BuildIndex.h` | Previous build records | S00/cross-cutting (proposed) |
 | `include/cora/Driver/Watch.h` | Watch mode | S00 (proposed) |
+| `include/cora/Driver/BuildScript.h` | `build.cora` model and plan extensions | S00 (proposed) |
+| `include/cora/Builtin/Registry.h` | Builtin module and sysroot registry | S00/S01 (proposed) |
+| `include/cora/Test/TestRunner.h` | Test discovery, harness, execution | S00/tool (proposed) |
+| `include/cora/Bench/BenchmarkRunner.h` | Benchmark discovery, harness, reports | S00/tool (proposed) |
+| `include/cora/Package/PackageManager.h` | Resolve/fetch/lock/vendor/publish | S00/tool (proposed) |
+| `include/cora/Package/Registry.h` | Registry index and client | S00/tool (proposed) |
+| `include/cora/Package/PackageArchive.h` | Archive manifest and verification | S14/tool (proposed) |
 
 ### Cache, events, targets, interop, incremental
 
@@ -323,7 +340,14 @@
 | `src/cora/Driver/BuildPlanner.cpp` | Matrix/build DAG | S00 |
 | `src/cora/Driver/Manifest.cpp` | Manifest parser | S00 |
 | `src/cora/Driver/Lockfile.cpp` | Lockfile parser/validator | S00 |
+| `src/cora/Driver/BuildScript.cpp` | Deterministic `build.cora` runner | S00 |
 | `src/cora/Driver/Watch.cpp` | Watch loop | S00 |
+| `src/cora/Builtin/Registry.cpp` | Builtin/sysroot resolution | S00/S01 |
+| `src/cora/Test/TestRunner.cpp` | Test discovery/execution | S00/tool |
+| `src/cora/Bench/BenchmarkRunner.cpp` | Benchmark execution/reports | S00/tool |
+| `src/cora/Package/PackageManager.cpp` | Resolve/fetch/lock/vendor | S00/tool |
+| `src/cora/Package/Registry.cpp` | Registry index/client | S00/tool |
+| `src/cora/Package/PackageArchive.cpp` | Package archive verification | S14/tool |
 | `src/cora/Cache/StageKey.cpp` | Key derivation | cross-cutting |
 | `src/cora/Cache/ArtifactManifest.cpp` | Manifest encoding | cross-cutting |
 | `src/cora/Cache/ActionCache.cpp` | Action cache | cross-cutting |
@@ -388,6 +412,13 @@
 | `tests/Cora/Incremental/` | Edit matrix/equivalence | Proposed |
 | `tests/Cora/Linker/` | Link plan/archive/reproducibility | Proposed |
 | `tests/Cora/Publish/` | Output atomicity/collision/reproducibility | Proposed |
+| `tests/Cora/BuildScript/` | Determinism/sandbox/plan cache | Proposed |
+| `tests/Cora/Test/` | Discovery/harness/runner/filtering | Proposed |
+| `tests/Cora/Bench/` | Harness/profile/reporting | Proposed |
+| `tests/Cora/Package/` | Resolution/lockfile/checksum/vendor | Proposed |
+| `tests/Cora/Builtin/` | Sysroot precedence/shadowing | Proposed |
+| `tests/projects/` | End-to-end project/workspace fixtures | Proposed |
+| `benchmarks/Cora/` | Compiler/toolchain benchmark suite | Proposed |
 
 ## Design documents
 
@@ -396,7 +427,8 @@
 | `design/DESIGN.md` | Language overview and document map | Present |
 | `design/README.md` | Design index, conventions, status legend | Present |
 | `design/pipeline.md` | Canonical stage graph, IRs, cache boundaries | Present |
-| `design/toolchain.md` | Driver, session, manifest, build graph, CLI | Present |
+| `design/toolchain.md` | Driver, session, manifest, build graph, CLI, tests, benchmarks, packages | Present |
+| `design/structure.md` | Repository/project layout, builtins, cache/build roots | Present |
 | `design/source.md` | Source manager and module graph | Present |
 | `design/lexer.md` | Lexer stage | Present |
 | `design/parser.md` | Parser stage | Present |
@@ -442,3 +474,8 @@ When adding a file:
    verifier in the stage doc and `structs.md`.
 6. If the file introduces a new external input, add it to the stage key in
    `cache.md` and `incremental.md`.
+7. If the file is generated, place it under `.cora-cache/` or `.cora-build/`
+   and update [`structure.md`](structure.md); never write it into a source
+   directory.
+8. If the file belongs to `builtin/`, `lib/`, `tests/projects/`, or
+   `benchmarks/`, update the ownership table in [`structure.md`](structure.md).

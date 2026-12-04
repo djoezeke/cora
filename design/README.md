@@ -30,12 +30,14 @@ could be mistaken for current code.
 1. [`pipeline.md`](pipeline.md) -- the canonical stage graph, boundaries, cache
    keys, and execution model.
 2. [`toolchain.md`](toolchain.md) -- manifest, driver, session, build graph, CLI,
-   and watch mode.
-3. The stage documents below, in pipeline order.
-4. [`events.md`](events.md), [`cache.md`](cache.md),
+   build scripts, testing, benchmarking, package management, and watch mode.
+3. [`structure.md`](structure.md) -- repository and project layout, builtins,
+   `.cora-cache`/`.cora-build` ownership, and generated-file rules.
+4. The stage documents below, in pipeline order.
+5. [`events.md`](events.md), [`cache.md`](cache.md),
    [`incremental.md`](incremental.md), [`targets.md`](targets.md), and
    [`diagnostics.md`](diagnostics.md) -- the services every stage uses.
-5. [`structs.md`](structs.md), [`processes.md`](processes.md), and
+6. [`structs.md`](structs.md), [`processes.md`](processes.md), and
    [`files.md`](files.md) -- the exhaustive catalogs.
 
 ## Stage map
@@ -68,6 +70,17 @@ Cross-cutting stages and services:
 | Target model | Describe platforms, architectures, data models, and ABIs | [`targets.md`](targets.md) |
 | Incremental rebuild | Invalidate only affected work and cut off early | [`incremental.md`](incremental.md) |
 | Diagnostics | Stable, thread-safe, deterministic compiler messages | [`diagnostics.md`](diagnostics.md) |
+
+Tool workflows built on the same session and cache:
+
+| Workflow | Purpose | Document |
+| --- | --- | --- |
+| Builtins | Prelude, core/std library, runtime, C ABI shims | [`structure.md`](structure.md#builtins) |
+| Build scripts | Deterministic `build.cora` plan extensions | [`toolchain.md`](toolchain.md#build-scripts-buildcora) |
+| Testing | Built-in test discovery, harness, profiles, runners | [`toolchain.md`](toolchain.md#testing) |
+| Benchmarking | Built-in benchmark harness, profiles, baselines | [`toolchain.md`](toolchain.md#benchmarking) |
+| Package manager | Resolve, fetch, verify, lock, vendor, publish | [`toolchain.md`](toolchain.md#package-manager) |
+| Repository layout | Source, builtin, test, benchmark, cache, build roots | [`structure.md`](structure.md) |
 
 ## Architecture invariants
 
@@ -103,6 +116,9 @@ These rules apply to every stage and every proposed optimization.
 10. **Interop is typed, not textual.** C declarations are parsed and imported
     into the same CIR/type system as Cora declarations. Generated binding
     files are not part of the default path.
+11. **Cache and build are separate roots.** `.cora-cache` holds verified,
+    content-addressed reuse data; `.cora-build` holds materialized outputs.
+    Cleanup, sharing, and publication never conflate them.
 
 ## Keeping the design current
 

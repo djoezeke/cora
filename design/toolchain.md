@@ -16,12 +16,18 @@ artifacts.
 | `Driver` | Parse CLI, load manifest, create a `Session`, map results to exit code | Own compiler state across commands |
 | `Session` | Long-lived services: sources, event bus, cache, query engine, scheduler, registries, diagnostics | Interpret command-specific flags |
 | `BuildPlanner` | Expand packages, targets, profiles, features, and backends into `BuildUnit`s | Execute stages |
+| `BuildScriptRunner` | Evaluate a deterministic `build.cora` into plan extensions | Bypass the manifest or write outputs directly |
 | `BuildGraph` | Dependency DAG of tasks and units | Publish artifacts |
 | `Scheduler` | Run ready tasks, deduplicate in-flight work, cancel stale epochs | Change stage semantics |
 | `Stage services` | Lex, parse, lower, analyze, emit, link | Decide what to compile |
+| `TestRunner` | Build test targets with the normal pipeline, execute them, report results | Use a separate compiler or cache |
+| `BenchmarkRunner` | Build benchmark targets with the normal pipeline, measure and report | Run during an ordinary test or build |
+| `PackageManager` | Resolve, fetch, verify, lock, vendor, and publish packages | Compile code or write build outputs |
 
 The driver is a thin adapter. It is valid to embed a `Session` in an IDE, a test
-runner, or a language server without going through the command line.
+runner, or a language server without going through the command line. Test,
+benchmark, and package workflows use the same session, target registry, cache,
+and publisher as `cora build`; they are not separate toolchains.
 
 ## Manifest: `cora.toml`
 
@@ -37,14 +43,22 @@ name = "garden"
 version = "0.1.0"
 edition = "2026"
 license = "Apache-2.0"
+publish = true
+repository = "https://example.invalid/cora/registry"
 
 [workspace]
-members = ["crates/*"]
+members = ["packages/*"]
 exclude = ["examples/legacy"]
 
 [dependencies]
-garden-core = { path = "crates/core", version = "0.1" }
+garden-core = { path = "packages/core", version = "0.1" }
 libc = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+test-support = { version = "1.4" }
+
+[build-dependencies]
+codegen = { version = "0.3" }
 
 [profile.dev]
 opt-level = 0
@@ -56,6 +70,16 @@ opt-level = 3
 lto = "thin"
 panic = "abort"
 
+[profile.test]
+inherits = "dev"
+debug-assertions = true
+overflow-checks = true
+
+[profile.bench]
+inherits = "release"
+debug = true
+lto = "thin"
+
 [[target]]
 triple = "x86_64-unknown-linux-gnu"
 backend = "llvm"
@@ -64,34 +88,52 @@ backend = "llvm"
 triple = "wasm32-wasi"
 backend = "wasm"
 
+[[test]]
+name = "integration"
+path = "tests/integration.cora"
+harness = "builtin"
+
+[[bench]]
+name = "startup"
+path = "benches/startup.cora"
+
 [interop.c]
 enabled = true
 include = ["include", "/usr/include"]
 defines = ["_GNU_SOURCE=1"]
 parser = "builtin"
 
+[build]
+dir = ".cora-build"
+script = "build.cora"          # optional; omit for a manifest-only build
+
 [cache]
-dir = ".cora/cache"
+dir = ".cora-cache"
 remote = false
 verify = "full"
 ```
 
 The exact schema is versioned. Unknown keys are errors in strict mode and
 warnings otherwise, so a typo cannot silently disable a target or a cache
-policy.
+policy. A project may omit `[build]`, `[[test]]`, and `[[bench]]` and use the
+conventional `build.cora`, `tests/`, and `benches/` discovery rules.
 
 Important manifest structs:
 
 - `Manifest` -- package metadata, workspace, dependencies, profiles, targets,
-  interop, cache, lints.
+  interop, build, cache, test/bench targets, package policy, lints.
 - `Workspace` -- member packages and the virtual workspace root.
-- `PackageSpec` -- package name, version, edition, source root, features.
+- `PackageSpec` -- package name, version, edition, source root, features,
+  publish policy, repository metadata.
 - `Profile` -- optimization, debug info, LTO, panic strategy, incremental,
   sanitizers, coverage.
 - `DependencySpec` -- path/registry/git source, version requirement, features,
-  optional/default flags.
+  optional/default flags, dev/build kind.
 - `TargetSpec` -- triple, backend list, features, sysroot, C include paths,
   linker, artifact kind.
+- `BuildSpec` -- build root, optional build script, generated-source policy.
+- `TestSpec` -- test target name, path, harness, runner, hermetic flag.
+- `BenchSpec` -- benchmark target name, path, harness, baseline policy.
 - `BuildMatrix` -- expanded `(package, target, profile, backend)` combinations.
 
 `cora.lock` records resolved package versions, source digests, dependency
@@ -107,11 +149,14 @@ can serve multiple builds, which is what makes watch mode fast.
 // Target design, C++17.
 struct SessionConfig {
     std::filesystem::path workspace_root;
-    std::filesystem::path cache_root;
+    std::filesystem::path cache_root;   // default: <workspace>/.cora-cache
+    std::filesystem::path build_root;   // default: <workspace>/.cora-build
+    std::optional<std::filesystem::path> build_script; // default: build.cora
     CachePolicy cache_policy = CachePolicy::Enabled;
     std::size_t worker_threads = std::thread::hardware_concurrency();
     bool watch = false;
     bool deterministic = true;
+    bool allow_dependency_build_scripts = false;
     DiagnosticOptions diagnostics;
 };
 
@@ -215,20 +260,40 @@ cache key. Every flag that changes semantics must be canonicalized.
 ```text
 cora build [paths] [--target TRIPLE]... [--backend NAME]... [--profile NAME]
            [--release] [--features LIST] [--no-default-features]
-           [--emit KIND] [--out-dir DIR] [--cache-dir DIR]
-           [--cache=on|off|readonly] [--cache-verify=fast|full]
-           [--locked|--frozen] [--jobs N] [--watch] [--timings]
+           [--emit KIND] [--out-dir DIR] [--cache-dir DIR] [--build-dir DIR]
+           [--build-script PATH] [--cache=on|off|readonly]
+           [--cache-verify=fast|full] [--locked|--frozen] [--jobs N]
+           [--watch] [--timings]
 cora check [paths] [same build options]
 cora run [paths] [-- ARGS...]
-cora test [paths] [--filter PATTERN]
+cora test [paths] [--filter PATTERN] [--no-run] [--list] [--nocapture]
+          [--target TRIPLE] [--profile NAME] [--jobs N]
+cora bench [paths] [--filter PATTERN] [--baseline PATH] [--save-baseline PATH]
+           [--warmup MS] [--samples N] [--fail-on-regression PCT]
 cora fmt [paths] [--check]
 cora doc [paths] [--out-dir DIR]
 cora package [--list] [--verify]
-cora cache stats|verify|gc|clean
+cora clean [--all]
+cora cache stats|verify|gc|clean|export|import
+cora new PATH [--lib|--bin]
+cora init [--lib|--bin]
+cora add SPEC [--dev] [--optional] [--features LIST]
+cora remove NAME
+cora update [NAME]
+cora fetch [--locked|--frozen|--offline]
+cora tree
+cora vendor
+cora publish [--dry-run]
+cora search QUERY
+cora yank NAME@VERSION
 cora targets [--list|--explain TRIPLE]
 cora backends [--list|--explain NAME]
 cora explain KEY
 ```
+
+`cora test`, `cora bench`, and the package-manager commands accept the same
+cache/build/target options as `cora build`. `cora clean` removes only owned
+`.cora-build` outputs; `cora clean --all` also removes `.cora-cache`.
 
 `--emit` values: `tokens`, `ast`, `cir`, `air`, `mir`, `llvm-ir`, `llvm-bc`,
 `wasm`, `wat`, `c`, `obj`, `asm`, `dep-info`, `stats`. Multiple `--emit` values
@@ -251,33 +316,240 @@ target's output.
 
 ## Output layout
 
+The build root is `.cora-build/` at the workspace root. The cache root is
+`.cora-cache/`; it is not nested inside the build tree. Both are relocatable and
+ignored by version control. See [`structure.md`](structure.md) for the full
+contract.
+
 ```text
-target/
+.cora-build/
   <triple>/
     <profile>/
-      deps/                    # content-named object/intermediate artifacts
-      build/                   # build manifests, dep-info, event logs
       bin/                     # executables
       lib/                     # static/shared libraries
       wasm/                    # wasm modules and WAT
       c/                       # generated C sources
       include/                 # generated public headers, if requested
-  .cora/
-    cache/                     # CAS and action records
-    build-index/               # previous unit keys, interface digests, addresses
-    logs/                      # event logs for recent builds
+      doc/                     # generated documentation
+      obj/<backend>/           # object and intermediate artifacts
+      dep/                     # dep-info
+      manifest/                # build.json, build.sha256, plan.json
+  package/                     # reproducible package archives
+  reports/
+    test/                      # test results and logs
+    bench/                     # benchmark results and baselines
+  logs/                        # event and tool logs for recent builds
+  journal/                     # crash-recovery journal
+  tmp/                         # same-filesystem temporary files
+  lock                         # build-root lock
+  owned.json                   # files owned by the build
+
+.cora-cache/
+  v1/
+    cas/                       # content-addressed bytes for every stage
+    actions/                   # StageKey -> ActionRecord
+    manifests/                 # content digest -> ArtifactManifest
+    index/                     # persistent unit/plan index
+    packages/                  # package archives and unpacked sources
+    ...
 ```
+
+`cora clean` removes `.cora-build` outputs it owns. `cora cache clean` removes
+`.cora-cache`. `cora clean --all` removes both. Deleting `.cora-build` never
+deletes the cache, and deleting `.cora-cache` never deletes a published output.
 
 Path remapping is applied before hashing emitted debug paths and generated C
 `#line` directives so two checkouts at different absolute paths produce the same
 bytes.
 
+## Builtin modules and sysroot
+
+The toolchain ships compiler-owned modules in `builtin/` and the Cora-written
+standard library in `lib/`. Both are installed into the target sysroot and are
+resolved before workspace, path, git, or registry packages. They are not
+dependencies in `cora.lock`; their version is the compiler version.
+
+| Module family | Source | Available to |
+| --- | --- | --- |
+| Prelude and intrinsics | `builtin/prelude/` | Every crate |
+| Core library | `lib/core/` | Every crate, including `#![no_std]` |
+| Hosted standard library | `lib/cora/` | Hosted crates |
+| C ABI and libc shims | `builtin/libc/` | Crates using C interop |
+| Runtime and startup | `builtin/rt/` | Link units |
+| Build API | `builtin/build/` | `build.cora` only |
+| Test and benchmark harnesses | `builtin/test/`, `builtin/bench/` | Test and benchmark targets |
+
+A project cannot shadow a builtin module with a dependency of the same name.
+`--sysroot` selects an alternate toolchain sysroot for cross compilation or
+testing, and the sysroot digest is part of every affected cache key. See
+[`structure.md`](structure.md#builtins) for the directory contract.
+
+## Build scripts: `build.cora`
+
+`cora.toml` is sufficient for ordinary packages. A project adds `build.cora`
+only for generated sources, custom tools, asset pipelines, platform-specific
+target selection, documentation, or packaging steps that are clearer as code.
+The build script is a Cora program evaluated by `BuildScriptRunner` in the
+`configure` stage; it returns plan extensions and never writes final outputs.
+
+```cora
+import "cora::build";
+
+pub func build(b: *Build) void {
+    const generated := b.add_generated_source(.{
+        .name = "version",
+        .output = "src/generated/version.cora",
+        .run = b.add_system_command(.{
+            .program = "tools/gen_version",
+            .inputs = ["VERSION"],
+            .outputs = ["src/generated/version.cora"],
+        }),
+    });
+
+    const app := b.add_executable(.{
+        .name = "garden",
+        .root = "src/main.cora",
+        .depends_on = generated,
+    });
+
+    b.install_artifact(app);
+}
+```
+
+Rules:
+
+1. The build script is optional; if absent, targets come from `cora.toml` and
+   convention.
+2. The script may add targets and steps but cannot add dependencies. Dependency
+   resolution remains in `cora.toml` and `cora.lock`, so `cora add` is still the
+   only way to change the resolved graph.
+3. Every action declares its inputs and outputs. Undeclared reads, writes,
+   network access, wall-clock time, randomness, and environment access are
+   errors in deterministic mode.
+4. The script runs with a host toolchain and a restricted `cora::build` API. It
+   is compiled and cached like any other Cora program.
+5. The `BuildScript` cache key includes the script digest, build API version,
+   host compiler, manifest/lockfile digests, target matrix, and declared
+   environment. A hit restores the plan without executing user code.
+6. A build-script failure is a configure error (exit 2). It must not leave a
+   partially updated build tree.
+7. Registry dependencies' build scripts are denied by default. Enabling one is
+   an explicit workspace or CLI policy and is recorded in the build manifest.
+
+The compiler repository's own top-level `build.cora` is the target developer
+entry point for Cora libraries, tests, benchmarks, docs, and release packaging.
+CMake remains the C++ bootstrap until the compiler can build itself; the build
+script may invoke the bootstrap as a declared step.
+
+## Testing
+
+Tests use the same compiler, target registry, cache, and publisher as a normal
+build:
+
+- Unit tests live beside the code they test and are enabled by `cfg(test)`.
+- Integration tests live in `tests/`; each file is a target unless the manifest
+  groups files explicitly.
+- Fixtures live in `tests/fixtures/` and are declared inputs.
+- The builtin harness collects tests, runs them in deterministic order, and
+  isolates failures. `harness = "none"` supports `no_std`, kernel, and custom
+  runners.
+- Test binaries use the `test` profile by default: debug assertions and
+  overflow checks on, optimization inherited from `dev`.
+- `cora test` writes results to `.cora-build/reports/test/` and exits non-zero
+  if any test fails.
+
+```toml
+[[test]]
+name = "integration"
+path = "tests/integration.cora"
+harness = "builtin"
+
+[[test]]
+name = "freestanding"
+path = "tests/freestanding.cora"
+harness = "none"
+runner = "qemu-system-arm"
+```
+
+Compiling and linking test binaries is cached normally. Executing tests is not
+cached by default because tests can have side effects. A target marked
+`hermetic = true` may opt into result caching with `--cache-test-results`.
+
+`cora test --no-run` builds without executing; `cora test --list` lists test
+cases; `cora test --filter` selects by substring or exact name. Tests are
+target-aware: cross-target tests require a configured runner or emulator, and a
+missing runner is a diagnostic, never a silent host execution.
+
+## Benchmarking
+
+Benchmarks are separate targets and a separate profile:
+
+- Sources live in `benches/`; `[[bench]]` entries override convention.
+- `[profile.bench]` inherits release optimization and enables debug info.
+- The builtin harness supports warmup, sample count, iteration count, and a
+  deterministic seed. Allocation metrics are available when the allocator is
+  instrumented.
+- Results include wall time, CPU time, and a stable environment record, and are
+  written to `.cora-build/reports/bench/`.
+- `cora bench` never runs during `cora test` or an ordinary build. CI runs it in
+  a dedicated job.
+- A baseline is an explicit file; regression failure requires
+  `--fail-on-regression` and a stated tolerance.
+
+Benchmark execution results are not cache entries. The benchmark binary itself
+is compiled and cached like any other artifact.
+
+## Package manager
+
+The package manager is part of the `cora` driver. It resolves, fetches, verifies,
+locks, vendors, and publishes packages; it never compiles code or writes build
+outputs.
+
+Commands:
+
+```text
+cora new PATH [--lib|--bin]
+cora init [--lib|--bin]
+cora add SPEC [--dev] [--optional] [--features LIST]
+cora remove NAME
+cora update [NAME]
+cora fetch [--locked|--frozen|--offline]
+cora tree
+cora vendor
+cora package [--list|--verify]
+cora publish [--dry-run]
+cora search QUERY
+cora yank NAME@VERSION
+```
+
+Resolution rules:
+
+1. Select one version per package that satisfies every requirement in the
+   workspace. A conflict reports the full requirement chain.
+2. Record package name, version, source kind, checksum, features, and toolchain
+   version in `cora.lock`.
+3. Registry dependencies require a checksum; a mismatch aborts the build. Git
+   dependencies pin a revision; path dependencies are workspace-local.
+4. `--locked` rejects lockfile changes; `--frozen` also forbids network access;
+   `--offline` uses only `.cora-cache/packages` and `vendor/`.
+5. `vendor/` is an explicit, checksum-verified source mirror and is never
+   written implicitly.
+6. A registry dependency's `build.cora` is denied unless policy allows it.
+7. `cora package` builds a reproducible distribution archive from the current
+   build; `cora publish` uploads that verified archive. Neither recompiles.
+
+Package archives contain source, `cora.toml`, optional `build.cora`, tests,
+benches, README, and license. They exclude `cora.lock`, `.cora-cache`,
+`.cora-build`, and generated files. The registry index stores the archive
+digest; the lockfile pins it.
+
 ## Watch mode
 
 Watch mode is an event-source front end, not a separate compiler:
 
-1. The watcher watches source roots, manifest, lockfile, C include roots, and
-   dependency metadata.
+1. The watcher watches source roots, `cora.toml`, `cora.lock`, `build.cora`, C
+   include roots, and dependency metadata. It never watches `.cora-cache/` or
+   `.cora-build/`.
 2. File events are debounced into a `WatchBatch` with a stable sequence.
 3. The session computes the changed `FileID`s and source digests.
 4. The query engine marks affected keys dirty and propagates invalidation.
@@ -321,14 +593,31 @@ rescan, not a best-effort incremental guess.
 | `include/cora/Driver/Driver.h` | CLI adapter | Present (stub) |
 | `src/cora/Driver/Driver.cpp` | CLI implementation | Present (stub) |
 | `include/cora/Driver/Session.h` | Session services | Placeholder |
+| `include/cora/Driver/SessionConfig.h` | Cache/build roots and session options | Proposed |
 | `include/cora/Driver/BuildPlan.h` | Request, plan, unit, matrix | Proposed |
 | `include/cora/Driver/Manifest.h` | Manifest model and parser | Proposed |
 | `include/cora/Driver/Lockfile.h` | Lockfile model and validation | Proposed |
+| `include/cora/Driver/BuildScript.h` | `build.cora` plan extensions | Proposed |
 | `src/cora/Driver/Session.cpp` | Session lifecycle | Proposed |
 | `src/cora/Driver/BuildPlanner.cpp` | Matrix expansion and plan | Proposed |
+| `src/cora/Driver/BuildScript.cpp` | Deterministic build-script runner | Proposed |
 | `src/cora/Driver/Watch.cpp` | File watcher and batch events | Proposed |
+| `include/cora/Test/TestRunner.h` | Built-in test harness/runner | Proposed |
+| `src/cora/Test/TestRunner.cpp` | Test discovery and execution | Proposed |
+| `include/cora/Bench/BenchmarkRunner.h` | Built-in benchmark harness | Proposed |
+| `src/cora/Bench/BenchmarkRunner.cpp` | Benchmark execution and reports | Proposed |
+| `include/cora/Package/PackageManager.h` | Resolve/fetch/lock/vendor | Proposed |
+| `include/cora/Package/Registry.h` | Registry index/client | Proposed |
+| `src/cora/Package/PackageManager.cpp` | Package manager implementation | Proposed |
+| `src/cora/Package/Registry.cpp` | Registry implementation | Proposed |
+| `builtin/` | Prelude, harnesses, runtime, build API, libc shims | Proposed |
+| `lib/core/`, `lib/cora/` | Cora standard library | Present |
+| `build.cora` | Cora-level developer build entry point | Proposed |
+| `tests/projects/` | End-to-end Cora projects | Proposed |
+| `benchmarks/` | Compiler and language benchmarks | Proposed |
 | `tools/cora/main.cpp` | Process entry point | Present |
 | `design/cora.toml` | Design sample manifest | Present |
+| `design/structure.md` | Repository and project layout | Present |
 
 See [`events.md`](events.md), [`cache.md`](cache.md), and
 [`incremental.md`](incremental.md) for the services the session hosts.

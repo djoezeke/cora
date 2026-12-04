@@ -73,45 +73,63 @@ never from absolute paths. It is the publish action key.
 
 ## Default output layout
 
+The default build root is `.cora-build/` at the workspace root. The cache root
+is `.cora-cache/`; it is a separate directory and never nested inside the build
+tree. See [`structure.md`](structure.md) for the ownership contract.
+
 ```text
-<build-root>/
-  bin/
-    <name>[.exe]
-  lib/
-    lib<name>.a
-    lib<name>.so | <name>.dylib | <name>.dll
-  wasm/
-    <name>.wasm
-  c/
-    <name>.c
-  include/
-    <name>.h
-  doc/
-    <name>/
-  obj/
-    <target>/<profile>/<backend>/<unit>.o
-  dep/
-    <unit>.d
-  manifest/
-    build.json
-    build.sha256
-    plan.json
-  .cora-build/
-    lock
-    journal/
+.cora-build/
+  <target-triple>/
+    <profile>/
+      bin/
+        <name>[.exe]
+      lib/
+        lib<name>.a
+        lib<name>.so | <name>.dylib | <name>.dll
+      wasm/
+        <name>.wasm
+      c/
+        <name>.c
+      include/
+        <name>.h
+      doc/
+        <name>/
+      obj/<backend>/
+        <unit>.o
+      dep/
+        <unit>.d
+      manifest/
+        build.json
+        build.sha256
+        plan.json
+  package/
+    <name>-<version>.tar.zst
+  reports/
+    test/
+    bench/
+  logs/
+  journal/
+  tmp/
+  lock
+  owned.json
 ```
 
 Rules:
 
-- Target-specific outputs live under a target-specific directory or carry a
-  target suffix when the project requests a flat layout.
-- Profile and backend are part of the directory path when they can collide.
+- Target triple and profile are always path components. The same logical name
+  in two targets or profiles never collides.
+- Backend is a path component when it can collide with another backend for the
+  same target/profile.
 - Object/intermediate outputs are implementation details and may be redirected
-  outside the user output directory.
-- `bin/`, `lib/`, `include/`, and `doc/` are stable user-facing locations.
+  outside the user output directory, but they still live under the build root by
+  default.
+- `bin/`, `lib/`, `include/`, and `doc/` are stable user-facing locations within
+  a target/profile.
 - The build manifest is always emitted unless `--no-manifest` is explicit.
 - The layout is a policy; the publisher validates that every relative path is
   below the output root after normalization.
+- `--build-dir` relocates the entire build root. The publisher writes temporary
+  files in the destination directory so atomic rename stays on one filesystem.
 
 ## Build manifest
 
@@ -183,9 +201,11 @@ Publishing is content-addressed:
 - unrelated files in the output directory are never deleted unless the user
   explicitly requests `--clean`.
 
-The publisher records ownership in `.cora-build/` so `cora clean` can remove
-only files the compiler created. A user file with the same name is a diagnostic,
-not silent overwrite, unless `--force` is explicit.
+The publisher records ownership in `.cora-build/owned.json` and the build
+journal so `cora clean` can remove only files the compiler created. A user file
+with the same name is a diagnostic, not silent overwrite, unless `--force` is
+explicit. `cora clean` never touches `.cora-cache`; `cora cache clean` never
+touches the output tree.
 
 ## Multi-target publishing
 
@@ -205,7 +225,11 @@ The output plan is the single place where naming and collision rules live.
 ## Packaging and installation
 
 `cora package` reads the same `OutputPlan` and build manifest. It does not
-re-run compilation.
+re-run compilation. The default archive is written to
+`.cora-build/package/<name>-<version>.tar.zst`; `cora publish` uploads that
+verified archive. Dependency resolution, fetching, and lockfile management are
+package-manager concerns described in [`toolchain.md`](toolchain.md#package-manager),
+not publishing stages.
 
 Package archive rules:
 
@@ -268,14 +292,16 @@ publish key = SHA-256(output plan digest, artifact digests, policy,
                       compiler version, target matrix)
 ```
 
-The publish action record stores the output records and manifest digest. A
-cache hit for publishing still verifies that every destination file matches the
-recorded digest and mode; if a user deleted or modified an output, the publisher
-re-materializes it from CAS without recompiling.
+The publish action record stores the output records and manifest digest in
+`.cora-cache`. A cache hit for publishing still verifies that every destination
+file in `.cora-build` matches the recorded digest and mode; if a user deleted or
+modified an output, the publisher re-materializes it from CAS without
+recompiling.
 
-Published output paths are GC roots. Deleting an output tree does not delete the
+Published output paths are GC roots. Deleting `.cora-build` does not delete the
 CAS entry; `cora cache gc` keeps artifacts referenced by a live build manifest
-until the manifest is removed or expires.
+until the manifest is removed or expires. `cora clean` removes only the owned
+build tree, and `cora cache clean` removes only the cache.
 
 ## Events
 

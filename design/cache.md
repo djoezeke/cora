@@ -29,6 +29,25 @@ Do not confuse them:
 - a manifest is not optional metadata. It is the proof that the bytes match the
   stage, schema, compiler, target, and inputs that produced them.
 
+## Cache root and build root
+
+Cora uses two separate generated roots. Their layout, ownership, and cleanup
+rules are defined in [`structure.md`](structure.md).
+
+| Root | Default | Contains | Lifecycle |
+| --- | --- | --- | --- |
+| Cache root | `.cora-cache/` | CAS bytes, action records, artifact manifests, interface/symbol/dep indexes, persistent build index, package archives, locks, cache logs | Verified and garbage-collected; safe to share, mirror, or delete |
+| Build root | `.cora-build/` | Executables, libraries, objects, generated sources, dep-info, build manifests, test/benchmark reports, build logs, journal, temporary files | Materialized and published; cleaned by `cora clean` |
+
+The cache is content-addressed and path-independent. The build root is a
+logical, user-facing output tree. Objects and other intermediates may be
+hard-linked or reflinked from CAS into `.cora-build`, but the CAS entry remains
+the canonical, verified copy. The cache service never writes user-visible
+outputs, and the publisher never treats `.cora-build` as a cache.
+
+Keeping the roots separate is what makes `cora cache gc`, `cora clean`, shared
+CI caches, read-only caches, and atomic publication independent operations.
+
 ## Stage keys
 
 ```text
@@ -121,21 +140,28 @@ not eligible for reuse by the default policy.
 ## Directory layout
 
 ```text
-<cache-root>/
+.cora-cache/
   v1/
     cas/
       sha256/
-        <2 hex>/<62 hex>          # artifact bytes
+        <2 hex>/<62 hex>          # artifact bytes for every stage
     actions/
-      <2 hex>/<62 hex>.json       # StageKey -> manifests
+      <2 hex>/<62 hex>.json       # StageKey -> ActionRecord
     manifests/
-      <2 hex>/<62 hex>.json       # content digest -> manifest
+      <2 hex>/<62 hex>.json       # content digest -> ArtifactManifest
     interfaces/
       <target-digest>/<2 hex>/... # optional interface summary index
     symbols/
       <object-digest>.json        # symbol address manifests
     deps/
       <unit-digest>.json          # dep-info and header closure
+    index/
+      units/<unit-key>.json       # persistent build index
+      plans/<plan-digest>.json
+    packages/
+      index/<registry>/...        # resolved package metadata
+      archives/sha256/<2 hex>/<62 hex>
+      sources/<package-digest>/   # unpacked, verified dependencies
     locks/
       <2 hex>/<62 hex>.lock
     tmp/
@@ -146,8 +172,21 @@ not eligible for reuse by the default policy.
     index.json                    # cache format version and policy
 ```
 
-The on-disk layout is an implementation detail of the cache service. The
-public contract is `lookup`, `read`, `put`, `verify`, `gc`, and `stats`.
+The cache root is `.cora-cache/` by default and is relocatable with
+`--cache-dir` or `CORA_CACHE_DIR`. The on-disk layout is an implementation
+detail of the cache service. The public contract is `lookup`, `read`, `put`,
+`verify`, `gc`, and `stats`.
+
+The cache does **not** contain:
+
+- source files or generated source that a user may edit;
+- final executables, libraries, or documentation as user-visible paths;
+- build journals, test reports, or benchmark reports;
+- any entry keyed by an absolute path or wall-clock time.
+
+Those belong in `.cora-build/`, except source files, which belong in the source
+tree. See [`structure.md`](structure.md#cache-and-build-roots) for the full
+ownership table.
 
 ## Write protocol
 
@@ -218,11 +257,17 @@ Proposed namespaces:
 
 ```cpp
 enum class CacheNamespace {
-    Configure, Source, Tokens, AST, CIR, Interface, Comptime, Mono,
-    AIR, Safety, AIROpt, MIR, Codegen, Link, Publish, CHeader, CImport,
-    Diagnostics, Object, Manifest, Temporary
+    Configure, BuildScript, Source, Tokens, AST, CIR, Interface, Comptime,
+    Mono, AIR, Safety, AIROpt, MIR, Codegen, Link, Publish, CHeader, CImport,
+    Diagnostics, Object, Package, Manifest, Temporary
 };
 ```
+
+`Configure` caches the manifest/lockfile/target matrix decision. `BuildScript`
+caches the deterministic result of evaluating `build.cora`. `Package` caches
+registry metadata, package archives, and unpacked dependency sources. Test and
+benchmark compilation uses the ordinary stage namespaces; test and benchmark
+execution results are not cache entries by default.
 
 Policies:
 
@@ -237,19 +282,26 @@ CLI:
 
 ```text
 --cache=on|off|readonly|populate
---cache-dir PATH
+--cache-dir PATH                 # default: <workspace>/.cora-cache
+--build-dir PATH                 # default: <workspace>/.cora-build
 --cache-verify=fast|full
 --cache-remote URL
 --cache-stats
 cora cache stats|verify|gc|clean|export|import
+cora clean                       # remove owned .cora-build outputs
+cora clean --all                 # remove .cora-build and .cora-cache
 ```
+
+`CORA_CACHE_DIR` and `CORA_BUILD_DIR` are the environment fallbacks. A cache
+directory may be read-only or shared; a build directory must be writable and on
+the destination filesystem for atomic publication.
 
 ## Garbage collection
 
 GC is mark-and-sweep with explicit roots:
 
 - roots: build index entries, recent action records, pinned artifacts, and
-  manifests referenced by live output trees;
+  manifests referenced by live `.cora-build` output trees;
 - marks: follow action manifests -> content digests -> dependency manifests;
 - sweep: remove unreferenced CAS/manifest/action entries older than a grace
   period;

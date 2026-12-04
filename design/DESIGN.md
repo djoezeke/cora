@@ -191,14 +191,28 @@ The pipeline is specified in [`pipeline.md`](pipeline.md).
 
 A single `cora` driver provides:
 
-- `cora build`, `cora check`, `cora run`, and `cora test`;
+- `cora build`, `cora check`, `cora run`, `cora test`, and `cora bench`;
 - `cora fmt` and `cora doc`;
+- `cora new`, `cora init`, `cora add`, `cora remove`, `cora update`,
+  `cora fetch`, `cora vendor`, and `cora publish`;
 - `cora package` and dependency resolution;
 - target management and cross compilation;
 - cache inspection and reproducible-build verification.
 
 The default project format is a manifest plus source files. An external build
-system is not required for the default path.
+system is not required for the default path. A project that needs generated
+sources or custom steps adds a deterministic `build.cora` script; it extends the
+declarative manifest rather than replacing it.
+
+Tests and benchmarks are first-class targets with built-in harnesses. A test
+target uses the normal compiler pipeline and `test` profile; a benchmark target
+uses the `bench` profile and a separate runner. The package manager resolves,
+verifies, locks, and vendors dependencies but never compiles code.
+
+The cache root is `.cora-cache/` and the build root is `.cora-build/`. They are
+separate generated directories with independent cleanup, sharing, and CI
+semantics. The complete repository and project layout is defined in
+[`structure.md`](structure.md).
 
 ## Cora as a Systems Language
 
@@ -352,13 +366,21 @@ The toolchain is designed to be usable without a second build system:
   language editions.
 - The driver computes the module graph, resolves dependencies, schedules
   compilation units, and publishes artifacts atomically.
+- An optional `build.cora` script expresses generated sources, custom tools,
+  and packaging as deterministic Cora code. It returns a plan and never writes
+  outputs directly.
 - The formatter is syntax-aware and preserves comments and attributes.
 - The documentation generator reads the same interface artifacts as the
   compiler, so documentation cannot drift from the compiled API.
 - The test runner, benchmark runner, and debugger integration share the same
   target and profile model.
+- The package manager resolves one version per package, verifies checksums,
+  records the graph in `cora.lock`, and supports registry, git, path, and vendor
+  sources.
 - Builds are reproducible by default: timestamps, random seeds, and absolute
   paths are excluded from artifacts or recorded as explicit inputs.
+- Reusable artifacts live in `.cora-cache`; materialized outputs live in
+  `.cora-build`. Either root can be deleted without corrupting the other.
 
 ## Goals
 
@@ -373,6 +395,9 @@ The toolchain is designed to be usable without a second build system:
 - Deterministic resource control and reproducible builds.
 - Good tooling and separate compilation.
 - Built-in C interop with C and system ABIs.
+- A built-in build system (`build.cora`), test runner, benchmark runner, and
+  package manager.
+- Compiler-owned builtins and standard library, separate from packages.
 
 ## Non-Goals
 
@@ -401,7 +426,10 @@ The toolchain is designed to be usable without a second build system:
 - [`pipeline.md`](pipeline.md) -- canonical S00-S14 stage graph, the two
   principal IRs, cache boundaries, and parallel/multi-target execution.
 - [`toolchain.md`](toolchain.md) -- driver, session, manifest, build planner,
-  CLI, output layout, and watch mode.
+  CLI, build scripts, testing, benchmarking, package management, output layout,
+  and watch mode.
+- [`structure.md`](structure.md) -- toolchain repository layout, Cora project
+  layout, builtins, and `.cora-cache`/`.cora-build` ownership.
 - [`source.md`](source.md) -- source snapshots, module identity, import
   resolution, C header units, and the module graph.
 

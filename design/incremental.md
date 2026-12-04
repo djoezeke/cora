@@ -201,10 +201,12 @@ safety, object, and link.
 
 ## Persistent build index
 
-The in-memory query database is backed by an on-disk index:
+The in-memory query database is backed by an on-disk index under the cache root.
+The cache root is `.cora-cache/` by default; the materialized output tree is the
+separate `.cora-build/` root described in [`structure.md`](structure.md).
 
 ```text
-<cache-root>/v1/index/
+.cora-cache/v1/index/
   units/<unit-key>.json
   interfaces/<interface-digest>.json
   deps/<unit-key>.json
@@ -267,7 +269,10 @@ full recompile of the workspace.
 
 ## Reproducibility
 
-Incremental and clean builds must produce identical bytes. Requirements:
+Incremental and clean builds must produce identical bytes. The cache and build
+roots have independent lifetimes: deleting `.cora-build` and republishing from
+`.cora-cache` must produce the same bytes as deleting both roots and recompiling
+from source. Requirements:
 
 - canonical serialization and stable sort everywhere;
 - no absolute paths, timestamps, random seeds, pids, host names, or locale in
@@ -316,6 +321,9 @@ Incremental and clean builds must produce identical bytes. Requirements:
 - Watch: rapid edits, deletions, renames, header changes, watcher overflow.
 - Reproducibility: path relocation, different worker counts, different cache
   states.
+- Root separation: deleting `.cora-build` republishes identical outputs from
+  `.cora-cache`; deleting `.cora-cache` recompiles without touching outputs
+  until the next publish.
 
 ## Files
 
