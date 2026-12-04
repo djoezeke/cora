@@ -65,7 +65,7 @@ let five_hundred := x[0];
 let six_point_four = x[1];
 
 // array type
-let a := [1, 2, 3];
+let a := [[1], [2], [3]];
 let arr : i32[] = [1, 2, 3, 4, 5];
 let array : i32[5] = [1, 2, 3, 4, 5];
 let first = arr[0];
@@ -83,15 +83,15 @@ func another_function() -> i32 {
     return 20;
 }
 
-func plus1(x: i32) -> i32{
+func plus1(x: i32) -> i32 {
     return x + 1;
 }
 
-func plus_two(x: i32) -> i32{
+func plus_two(x: i32) -> i32 {
     return x + 2;
 }
 
-func add(x: i32, y: u32) -> u32{
+func add(x: i32, y: u32) -> u32 {
     return x + y;
 }
 
@@ -391,6 +391,11 @@ fn reroll() {}
 // Generics 
 // ---------------------------------------------------------------------------
 
+// basic generic function
+func add<T>(a: T, b: T) -> T {
+    return a + b;
+}
+
 // generic function
 func largest<T>(list: &T[]) -> &T {
     let mut largest = &list[0];
@@ -418,20 +423,50 @@ struct Point<T, U> {
     y: U,
 }
 
+// generic struct, U has a default type
+struct Pair<T, U: u32> {
+    first: T,
+    second: U,
+
+    Pair(f: T, s: U) -> Pair<T, U> {
+        return {
+            first: f,
+            second: s,
+        }
+    }
+
+    const func getFirst() -> T {
+        return second;
+    }
+
+    const func print() -> void;
+}
+
+// Out-of-line member function definition
+const func Pair<T, U>::print() -> void {
+    print("{first} , {second}");
+}
+
+
 fn main() {
     let both_integer = Point { x: 5, y: 10 };
     let both_float = Point { x: 1.0, y: 4.0 };
     let integer_and_float = Point { x: 5, y: 4.0 };
+
+    let p1 = Point { x: 5, y: 10 };
+    let p2 = Point("Count", 10); // GSAD (Generic Struct Argument Deduction);
 }
 
-struct Point<T> {
-    x: T,
-    y: T,
+struct FixedBuffer<T, S: usize> {
+    data: T[S],
+
+    const func capacity() -> usize {
+        return S;
+    }
 }
 
-struct Point<U32> {
-    x: T,
-    y: T,
+int main() {
+    let buf := FixedBuffer<u32, 64>; // '64' is baked into the type at compile time
 }
 
 // Generic Enum
@@ -1082,3 +1117,4 @@ extern "C" func add(a: u32, b: u32) -> u32 {}
 unsafe extern "C" func add<T: Numeric>(a: T, b: T) -> T {
 
 }
+

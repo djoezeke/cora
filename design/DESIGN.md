@@ -283,7 +283,7 @@ Cora is ABI-aware at the source level:
   `extern "C-unwind"`.
 
 The layout and calling-convention rules are specified in the
-[`SPECIFICATION .md`](SPECIFICATION%20.md), chapters 17 and 18.
+[`SPECIFICATION.md`](../docs/SPECIFICATION.md), chapters 17 and 18.
 
 ### Freestanding and Hosted Environments
 
@@ -388,13 +388,84 @@ The toolchain is designed to be usable without a second build system:
 
 ## Document Map
 
-- [`SPECIFICATION .md`](SPECIFICATION%20.md) -- the normative language
-  specification.
-- [`grammer.ebnf`](grammer.ebnf) -- the surface grammar in ISO/IEC 14977 EBNF.
-- [`cora.ebnf`](cora.ebnf) -- a synchronized copy of the grammar for tools that
-  expect that filename.
-- [`pipeline.md`](pipeline.md) -- the compilation pipeline and cache design.
+### Overview
+
+- [`README.md`](README.md) -- design index, status legend, stage map, and
+  maintenance rules.
+- [`DESIGN.md`](DESIGN.md) -- this language overview.
+- [`../docs/SPECIFICATION.md`](../docs/SPECIFICATION.md) -- the normative
+  language specification.
+
+### Pipeline and toolchain
+
+- [`pipeline.md`](pipeline.md) -- canonical S00-S14 stage graph, the two
+  principal IRs, cache boundaries, and parallel/multi-target execution.
+- [`toolchain.md`](toolchain.md) -- driver, session, manifest, build planner,
+  CLI, output layout, and watch mode.
+- [`source.md`](source.md) -- source snapshots, module identity, import
+  resolution, C header units, and the module graph.
+
+### Stage documents
+
+- [`lexer.md`](lexer.md) -- S02 lexing: token model, scanning, error recovery,
+  incremental lexing, and token artifacts.
+- [`parser.md`](parser.md) -- S03 parsing: recovery strategy, AST construction,
+  incremental parsing, and AST artifacts.
+- [`ast.md`](ast.md) -- the structure-of-arrays syntax tree, node tags,
+  declaration ranges, spans, invariants, and serialization.
+- [`cir.md`](cir.md) -- S04 CIR: the stable, serializable, declaration-level IR,
+  its instruction set, interface manifest, verifier, and declaration reuse.
+- [`sema.md`](sema.md) -- S05 name resolution, type checking, layout, symbols,
+  overloads, and public interface computation.
+- [`comptime.md`](comptime.md) -- S06 deterministic compile-time evaluation,
+  value model, fuel limits, and const artifacts.
+- [`monomorphization.md`](monomorphization.md) -- S07 structural generic
+  instantiation, instance identity, cross-crate bodies, and deduplication.
+- [`borrow-checker.md`](borrow-checker.md) -- S09 ownership, moves, borrows,
+  lifetimes, drops, `Send`/`Sync`, and unsafe contracts over typed AIR.
+- [`air.md`](air.md) -- S08/S10 AIR: typed SSA, places, verifier, lowering, and
+  the optimization pass pipeline.
+- [`mir.md`](mir.md) -- S11 MIR: target lowering, ABI classification,
+  legalization, register allocation, and object emission.
+- [`backends.md`](backends.md) -- S12 LLVM, WebAssembly, C, and custom backend
+  contracts, capabilities, output verification, and caching.
+- [`linker.md`](linker.md) -- S13 link planning, linker drivers, object formats,
+  symbol address caching, and reproducible linking.
+- [`publish.md`](publish.md) -- S14 atomic output publication, build manifests,
+  packaging, installation, and output verification.
+
+### Cross-cutting services
+
+- [`c-interop.md`](c-interop.md) -- built-in C header import, type mapping, ABI
+  checking, macro constants, and exporting Cora with the C ABI.
+- [`cache.md`](cache.md) -- content-addressed storage, action cache, stage keys,
+  artifact manifests, negative caching, GC, and remote cache.
+- [`events.md`](events.md) -- event bus, task graph, scheduler, worker pool,
+  cancellation, and event replay.
+- [`targets.md`](targets.md) -- target triples, descriptors, data models, ABIs,
+  `cfg`, and multi-target builds.
+- [`incremental.md`](incremental.md) -- query model, dependency graph, change
+  classification, early cutoff, persistent build index, and reproducibility.
+- [`diagnostics.md`](diagnostics.md) -- diagnostic model, stable codes,
+  deterministic ordering, emitters, and configuration.
+
+### Catalogs
+
+- [`structs.md`](structs.md) -- exhaustive struct catalog with producers,
+  consumers, and cache/wire/session classification.
+- [`processes.md`](processes.md) -- exhaustive process catalog with triggers,
+  inputs, outputs, parallelism, cache boundaries, events, and failure behavior.
+- [`files.md`](files.md) -- source, header, tool, test, build, and design file
+  map.
+
+### Language references
+
 - [`keywords.md`](keywords.md) -- strict and reserved keywords.
 - [`attributes.md`](attributes.md) -- built-in attributes.
 - [`cora.md`](cora.md) -- macros, functions, and syntax notes.
-- [`cora.cora`](cora.cora) -- a worked syntax sample.
+- [`cora.toml`](cora.toml) -- design manifest sample.
+- [`grammer.cora`](grammer.cora) -- the worked syntax sample (working-tree
+  modifications are not part of this design suite).
+- [`grammer.ebnf`](grammer.ebnf) -- EBNF grammar placeholder; currently empty.
+  The normative grammar remains the language specification and the worked
+  sample until a synchronized EBNF is published.
