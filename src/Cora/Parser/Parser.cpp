@@ -1,6 +1,7 @@
 #include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
+#include <Cora/Support/ImportSyntax.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -1043,6 +1044,12 @@ namespace cora::parser
         {
             target = currentIndex();
             (void)advance();
+            if (m_ast.token(target).tag == Tag::T_STRLIT &&
+                !support::parse_import_syntax(m_ast.tokenText(target)).valid)
+            {
+                report(DiagID::err_expected_token, tokenSpan(target),
+                       "invalid import path or selected-symbol list");
+            }
         }
         else if (match(Tag::T_LT))
         {

@@ -17,6 +17,7 @@ const lucky_number := 7;
 // ---------------------------------------------------------------------------
 // Hello World
 // ---------------------------------------------------------------------------
+// A quoted module path may end with ::{name, name} to select exported names.
 import "std::io::{cout, cin}";
 
 func main() -> void {
@@ -1117,4 +1118,3 @@ extern "C" func add(a: u32, b: u32) -> u32 {}
 unsafe extern "C" func add<T: Numeric>(a: T, b: T) -> T {
 
 }
-

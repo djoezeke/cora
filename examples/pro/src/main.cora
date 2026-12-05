@@ -1,5 +1,5 @@
-import "corelib::core::{min_u32, max_u32, io_succeeded}";
-import "stdlib::io::println";
+import "corelib::core::{min_u32, max_u32}";
+import "stdlib::io::{println, io_succeeded}";
 import "stdlib::file";
 import "calc";
 import "vec::Vec2";
@@ -8,10 +8,10 @@ pub func main() -> u32 {
     let total := add(2, 3);
     let point := Vec2::init(total, 4);
     let result := min_u32(point.get_x() + point.get_y(), 10);
-    let result := max_u32(point.get_x() + point.get_y(), 10);
+    let max_result := max_u32(point.get_x() + point.get_y(), 10);
     let status := println("Hello from Cora std!");
 
-    if (result != 9 || !io_succeeded(status)) {
+    if (max_result != 9 || !io_succeeded(status)) {
         return 1;
     }
 

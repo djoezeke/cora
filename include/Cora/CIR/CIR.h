@@ -1,6 +1,6 @@
 /**
  * @file CIR.h
- * 
+ *
  * Cora Intermediate Representation.
  */
 #ifndef CORA_CIR_CIR_H
@@ -39,6 +39,12 @@ namespace cora::cir
         using TIndex = cir::TIndex;
 
         std::vector<Body> bodies;
+        struct Import
+        {
+            std::string module;
+            std::vector<std::string> symbols;
+        };
+        std::vector<Import> imports;
         std::vector<std::string> strings;
         std::vector<TypeRefInfo> types;
         std::vector<std::string> errors;
@@ -111,6 +117,7 @@ namespace cora::cir
         void clear()
         {
             bodies.clear();
+            imports.clear();
             strings.clear();
             string_indices.clear();
             types.clear();

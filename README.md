@@ -16,6 +16,8 @@ cora --emit check source.cora
 cora --emit c -o source.c source.cora
 cora --emit-header -o source.c source.cora
 cora --emit llvm-ir -o source.ll source.cora
+cora fmt source.cora
+cora vet examples/pro
 ```
 
 When `-o` is omitted, `cora --emit c source.cora` writes the generated output
@@ -43,6 +45,29 @@ byte-oriented file I/O using the hosted C ABI. Import them from a project with
 `import "corelib/core";`, `import "std/io";`, and `import "std/file";`.
 The project driver searches the project and its parent `lib/` directories for
 library modules.
+
+An import may select names from a module using a quoted `::{...}` suffix:
+
+```cora
+import "corelib::core::{min_u32, max_u32}";
+```
+
+The compiler loads the module and checks each selected name before lowering.
+
+`cora fmt` formats source files in place; use `--check` to check without
+writing, or `--stdout` to print formatted contents. `cora vet` parses and
+analyzes source modules through CIR and borrow checking without running code
+generation. The same tools are available as `cora-fmt` and `cora-vet`.
+The simple formatter normalizes indentation and trailing whitespace.
+Formatter settings can be placed in `[tool.fmt]` in `cora.toml`, or directly
+in `corafmt.toml`; supported keys are `indent_width` (1-16) and `use_tabs`.
+Vet settings can be placed in `[tool.vet]` or `coravet.toml`; `verbose` prints
+a successful analysis summary and `cache` (default `true`) enables successful
+analysis caching under `.cora-cache/vet/`. Source files and transitively
+imported modules are still parsed to calculate the cache key; cache hits skip
+CIR lowering and analysis. Use `--no-cache` to disable the cache. Both
+standalone config filenames are searched alongside `cora.toml` from the
+source/project directory upward, and `--config` selects a specific file.
 
 The driver parses the manifest with `mytoml`, resolves the entry point from
 `[project]`/`[package]` metadata (falling back to `src/main.cora`), and loads

@@ -8,13 +8,21 @@
 #include <Cora/Frontend/Lower.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
+#include <Cora/Sema/BorrowChecker.h>
+#include <Cora/Sema/NameResolver.h>
+#include <Cora/Sema/SymbolTable.h>
+#include <Cora/Support/ImportSyntax.h>
+#include <Cora/Support/SHA256.h>
 #include <Cora/Support/SourceManager.h>
+#include <mytoml/mytoml.hpp>
 
 #include <algorithm>
 #include <argparse.h>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -75,33 +83,6 @@ namespace cora::driver
             std::string c_header;
             std::string llvm_ir;
         };
-
-        [[nodiscard]] std::string trim(std::string_view text)
-        {
-            std::size_t begin = 0;
-            while (begin < text.size() &&
-                   (text[begin] == ' ' || text[begin] == '\t' ||
-                    text[begin] == '\r' || text[begin] == '\n'))
-                ++begin;
-            std::size_t end = text.size();
-            while (end > begin &&
-                   (text[end - 1] == ' ' || text[end - 1] == '\t' ||
-                    text[end - 1] == '\r' || text[end - 1] == '\n'))
-                --end;
-            return std::string(text.substr(begin, end - begin));
-        }
-
-        [[nodiscard]] std::string unquote(std::string_view text)
-        {
-            std::string value = trim(text);
-            if (value.size() >= 2 &&
-                ((value.front() == '"' && value.back() == '"') ||
-                 (value.front() == '\'' && value.back() == '\'')))
-            {
-                value = value.substr(1, value.size() - 2);
-            }
-            return value;
-        }
 
         [[nodiscard]] fs::path normalize(const fs::path &path)
         {
@@ -252,9 +233,10 @@ namespace cora::driver
                         if (parsed.ast.tag(declaration) !=
                             ast::Node::Tag::ImportDecl)
                             continue;
-                        std::string target = unquote(
-                            parsed.ast.tokenText(
+                        const support::ImportSyntax import =
+                            support::parse_import_syntax(parsed.ast.tokenText(
                                 parsed.ast.mainToken(declaration)));
+                        std::string target = import.module;
                         if (target.empty())
                             continue;
                         std::vector<std::string> import_targets;
@@ -270,8 +252,16 @@ namespace cora::driver
                             import_targets.push_back(module_path);
                         const std::size_t final_scope = target.rfind("::");
                         if (final_scope != std::string::npos)
-                            import_targets.push_back(
-                                target.substr(0, final_scope));
+                        {
+                            std::string parent = target.substr(0, final_scope);
+                            std::size_t parent_scope = parent.find("::");
+                            while (parent_scope != std::string::npos)
+                            {
+                                parent.replace(parent_scope, 2, "/");
+                                parent_scope = parent.find("::", parent_scope + 1);
+                            }
+                            import_targets.push_back(std::move(parent));
+                        }
 
                         fs::path candidate;
                         bool resolved = false;
@@ -420,11 +410,564 @@ namespace cora::driver
             }
             return true;
         }
+
+        [[nodiscard]] static const mytoml::toml *tool_config_section(
+            const mytoml::toml &document, std::string_view tool)
+        {
+            if (document.contains("tool"))
+            {
+                const mytoml::toml &tools = document.at("tool");
+                if (tools.is_table() && tools.contains(std::string(tool)))
+                    return &tools.at(std::string(tool));
+            }
+            return &document;
+        }
+
+        [[nodiscard]] static std::optional<mytoml::toml> load_tool_config(
+            const std::vector<std::string> &paths,
+            const std::optional<fs::path> &explicit_path,
+            std::string_view tool, std::string &error)
+        {
+            fs::path search = paths.empty() ? fs::current_path()
+                                            : fs::path(paths.front());
+            std::error_code code;
+            if (!fs::is_directory(search, code))
+                search = search.parent_path();
+            if (search.empty())
+                search = fs::current_path();
+
+            fs::path config_path;
+            if (explicit_path)
+                config_path = *explicit_path;
+            else
+            {
+                const std::string standalone =
+                    tool == "fmt" ? "corafmt.toml" : "coravet.toml";
+                for (;;)
+                {
+                    for (const std::string &name :
+                         {standalone, std::string("cora.toml")})
+                    {
+                        const fs::path candidate = search / name;
+                        if (fs::is_regular_file(candidate, code))
+                        {
+                            config_path = candidate;
+                            break;
+                        }
+                    }
+                    if (!config_path.empty())
+                        break;
+                    const fs::path parent = search.parent_path();
+                    if (parent.empty() || parent == search)
+                        break;
+                    search = parent;
+                }
+            }
+
+            if (config_path.empty())
+                return std::nullopt;
+            std::ifstream input(config_path, std::ios::binary);
+            if (!input)
+            {
+                error = "cannot open tool config: " + config_path.string();
+                return std::nullopt;
+            }
+            try
+            {
+                return mytoml::toml::parse(input);
+            }
+            catch (const std::exception &exception)
+            {
+                error = "invalid tool config '" + config_path.string() +
+                        "': " + exception.what();
+                return std::nullopt;
+            }
+        }
+
+        [[nodiscard]] static bool config_bool(const mytoml::toml *table,
+                                              const char *key, bool fallback)
+        {
+            if (table == nullptr || !table->is_table() ||
+                !table->contains(key))
+                return fallback;
+            const mytoml::toml &value = table->at(key);
+            return value.is_boolean() ? value.as_boolean() : fallback;
+        }
+
+        [[nodiscard]] static std::int64_t config_integer(
+            const mytoml::toml *table, const char *key, std::int64_t fallback)
+        {
+            if (table == nullptr || !table->is_table() ||
+                !table->contains(key))
+                return fallback;
+            const mytoml::toml &value = table->at(key);
+            return value.is_integer() ? value.as_integer() : fallback;
+        }
+
+        [[nodiscard]] static std::string format_source(
+            std::string_view source, const ast::AST &syntax,
+            std::size_t indent_width, bool use_tabs)
+        {
+            std::string output;
+            output.reserve(source.size());
+            std::size_t depth = 0;
+            std::size_t token_index = 0;
+            std::size_t offset = 0;
+            while (offset < source.size())
+            {
+                const std::size_t line_end = source.find_first_of("\r\n", offset);
+                const std::size_t end =
+                    line_end == std::string_view::npos ? source.size() : line_end;
+                std::string_view line = source.substr(offset, end - offset);
+                const std::size_t first = line.find_first_not_of(" \t");
+                if (first != std::string_view::npos)
+                {
+                    line.remove_prefix(first);
+                    const std::size_t last = line.find_last_not_of(" \t");
+                    if (last == std::string_view::npos)
+                        line = {};
+                    else
+                        line = line.substr(0, last + 1);
+                }
+                while (token_index < syntax.tokens.size() &&
+                       syntax.token(static_cast<ast::Node::TIndex>(token_index))
+                               .loc.end <= offset)
+                {
+                    ++token_index;
+                }
+                if (!line.empty())
+                {
+                    std::size_t line_depth = depth;
+                    if (token_index < syntax.tokens.size())
+                    {
+                        const Token first_token = syntax.token(
+                            static_cast<ast::Node::TIndex>(token_index));
+                        if (first_token.tag == Token::Tag::T_RCURLY &&
+                            first_token.loc.start <= offset + first &&
+                            line_depth > 0)
+                        {
+                            --line_depth;
+                        }
+                    }
+                    const std::size_t indent =
+                        use_tabs ? line_depth : line_depth * indent_width;
+                    output.append(indent, use_tabs ? '\t' : ' ');
+                    output.append(line);
+                }
+                while (token_index < syntax.tokens.size())
+                {
+                    const Token token = syntax.token(
+                        static_cast<ast::Node::TIndex>(token_index));
+                    if (token.loc.start >= end)
+                    {
+                        break;
+                    }
+                    if (token.tag == Token::Tag::T_LCURLY)
+                    {
+                        ++depth;
+                    }
+                    else if (token.tag == Token::Tag::T_RCURLY && depth > 0)
+                    {
+                        --depth;
+                    }
+                    ++token_index;
+                }
+                if (line_end != std::string_view::npos)
+                {
+                    if (source[line_end] == '\r' && line_end + 1 < source.size() &&
+                        source[line_end + 1] == '\n')
+                        offset = line_end + 2;
+                    else
+                        offset = line_end + 1;
+                    output.push_back('\n');
+                }
+                else
+                    offset = source.size();
+            }
+            if (output.empty() || output.back() != '\n')
+                output.push_back('\n');
+            return output;
+        }
+
+        [[nodiscard]] static int run_tool_command(
+            std::string_view tool, int argc, const char *const *argv,
+            std::ostream &out, std::ostream &err)
+        {
+            const bool formatter = tool == "fmt";
+            argparse::ArgumentParser parser(
+                formatter ? "cora fmt" : "cora vet",
+                formatter ? "Format Cora source files"
+                          : "Analyze Cora source files without code generation");
+            parser.add_argument("paths")
+                .nargs('+')
+                .metavar("PATH")
+                .help("Cora source files or project directories");
+            parser.add_argument("--config")
+                .metavar("PATH")
+                .help("use an explicit TOML configuration file");
+            if (formatter)
+            {
+                parser.add_argument("--check")
+                    .action("store_true")
+                    .help("report files that need formatting without writing");
+                parser.add_argument("--stdout")
+                    .action("store_true")
+                    .help("write formatted source to standard output");
+            }
+            else
+            {
+                parser.add_argument("--manifest")
+                    .metavar("PATH")
+                    .help("use an explicit cora.toml manifest");
+                parser.add_argument("--no-manifest")
+                    .action("store_true")
+                    .help("do not discover project manifests");
+                parser.add_argument("--no-cache")
+                    .action("store_true")
+                    .help("do not read or write the analysis cache");
+            }
+
+            std::vector<char *> arguments;
+            arguments.reserve(static_cast<std::size_t>(argc));
+            for (int index = 0; index < argc; ++index)
+                arguments.push_back(const_cast<char *>(argv[index]));
+            const argparse::ArgumentParser::Namespace *parsed = nullptr;
+            try
+            {
+                parsed = &parser.parse_args(argc, arguments.data());
+            }
+            catch (const argparse::HelpError &)
+            {
+                parser.print_help(out);
+                return 0;
+            }
+            catch (const argparse::ArgumentError &exception)
+            {
+                err << (formatter ? "cora fmt: " : "cora vet: ")
+                    << exception.what() << '\n';
+                parser.print_usage(err);
+                return 2;
+            }
+
+            std::vector<std::string> paths = parsed->raw_values("paths");
+            std::optional<fs::path> config_path;
+            if (parsed->provided("config"))
+                config_path = fs::path(parsed->get<std::string>("config"));
+            std::string config_error;
+            const auto config =
+                load_tool_config(paths, config_path, formatter ? "fmt" : "vet",
+                                 config_error);
+            if (!config_error.empty())
+            {
+                err << config_error << '\n';
+                return 2;
+            }
+            const mytoml::toml *settings =
+                config ? tool_config_section(*config, formatter ? "fmt" : "vet")
+                       : nullptr;
+
+            if (formatter)
+            {
+                if (settings != nullptr && settings->is_table() &&
+                    settings->contains("indent_width") &&
+                    !settings->at("indent_width").is_integer())
+                {
+                    err << "cora fmt: indent_width must be an integer\n";
+                    return 2;
+                }
+                if (settings != nullptr && settings->is_table() &&
+                    settings->contains("use_tabs") &&
+                    !settings->at("use_tabs").is_boolean())
+                {
+                    err << "cora fmt: use_tabs must be a boolean\n";
+                    return 2;
+                }
+                const std::int64_t configured_width =
+                    config_integer(settings, "indent_width", 4);
+                if (configured_width < 1 || configured_width > 16)
+                {
+                    err << "cora fmt: indent_width must be between 1 and 16\n";
+                    return 2;
+                }
+                const bool check =
+                    (parsed->provided("check") && parsed->get<bool>("check"));
+                const bool to_stdout =
+                    parsed->provided("stdout") && parsed->get<bool>("stdout");
+                std::vector<std::string> source_paths;
+                for (const std::string &raw_path : paths)
+                {
+                    const fs::path path(raw_path);
+                    std::error_code code;
+                    if (fs::is_directory(path, code))
+                    {
+                        std::string discovery_error;
+                        const auto discovered =
+                            discoverSources(path, discovery_error);
+                        if (discovered.empty())
+                        {
+                            err << "cora fmt: " << discovery_error << '\n';
+                            return 2;
+                        }
+                        for (const fs::path &source_path : discovered)
+                            source_paths.push_back(source_path.string());
+                    }
+                    else
+                        source_paths.push_back(raw_path);
+                }
+                bool changed = false;
+                for (const std::string &raw_path : source_paths)
+                {
+                    const fs::path path(raw_path);
+                    std::ifstream input(path, std::ios::binary);
+                    if (!input)
+                    {
+                        err << "cora fmt: cannot read " << path.string() << '\n';
+                        return 2;
+                    }
+                    std::ostringstream content;
+                    content << input.rdbuf();
+                    const std::string source = content.str();
+                    core::SourceManager source_manager;
+                    const auto file_id =
+                        source_manager.add_virtual_file(path.string(), source);
+                    diag::DiagnosticEngine diagnostics;
+                    parser::Parser source_parser(source_manager, diagnostics);
+                    const ast::AST &syntax = source_parser.parse(file_id);
+                    if (!syntax.errors.empty())
+                    {
+                        ParsedFile file{path, syntax};
+                        printParseErrors(err, source_manager, file);
+                        return 1;
+                    }
+                    const std::string formatted =
+                        format_source(source, syntax,
+                                      static_cast<std::size_t>(configured_width),
+                                      config_bool(settings, "use_tabs", false));
+                    if (formatted == source)
+                        continue;
+                    changed = true;
+                    if (to_stdout)
+                        out << formatted;
+                    else if (!check)
+                    {
+                        std::ofstream output(path, std::ios::binary);
+                        if (!output)
+                        {
+                            err << "cora fmt: cannot write " << path.string()
+                                << '\n';
+                            return 2;
+                        }
+                        output.write(formatted.data(),
+                                     static_cast<std::streamsize>(formatted.size()));
+                        if (!output)
+                        {
+                            err << "cora fmt: failed writing " << path.string()
+                                << '\n';
+                            return 2;
+                        }
+                    }
+                    else
+                        err << path.string() << ": needs formatting\n";
+                }
+                return check && changed ? 1 : 0;
+            }
+
+            if (settings != nullptr && settings->is_table() &&
+                settings->contains("verbose") &&
+                !settings->at("verbose").is_boolean())
+            {
+                err << "cora vet: verbose must be a boolean\n";
+                return 2;
+            }
+            if (settings != nullptr && settings->is_table() &&
+                settings->contains("cache") &&
+                !settings->at("cache").is_boolean())
+            {
+                err << "cora vet: cache must be a boolean\n";
+                return 2;
+            }
+            std::optional<Manifest> manifest;
+            const bool no_manifest =
+                parsed->provided("no_manifest") &&
+                parsed->get<bool>("no_manifest");
+            if (parsed->provided("manifest") && !no_manifest)
+            {
+                manifest = loadManifest(
+                    fs::path(parsed->get<std::string>("manifest")), config_error);
+                if (!manifest)
+                {
+                    err << "cora vet: " << config_error << '\n';
+                    return 2;
+                }
+            }
+            std::vector<fs::path> entries;
+            for (const std::string &raw_path : paths)
+            {
+                const fs::path path(raw_path);
+                std::error_code code;
+                if (fs::is_directory(path, code))
+                {
+                    if (!manifest && !no_manifest)
+                    {
+                        std::string discovery_error;
+                        manifest = findManifest(path, discovery_error);
+                    }
+                    if (manifest && !manifest->entry.empty())
+                        entries.push_back(manifest->entry);
+                    else
+                    {
+                        std::string discovery_error;
+                        const auto found = discoverSources(path, discovery_error);
+                        if (found.empty())
+                        {
+                            err << "cora vet: " << discovery_error << '\n';
+                            return 2;
+                        }
+                        entries.insert(entries.end(), found.begin(), found.end());
+                    }
+                }
+                else if (fs::is_regular_file(path, code))
+                {
+                    entries.push_back(path);
+                    if (!manifest && !no_manifest)
+                    {
+                        std::string discovery_error;
+                        manifest = findManifest(path.parent_path(), discovery_error);
+                    }
+                }
+                else
+                {
+                    err << "cora vet: no such file or directory: " << raw_path
+                        << '\n';
+                    return 2;
+                }
+            }
+            if (entries.empty())
+            {
+                err << "cora vet: no input files\n";
+                return 2;
+            }
+            core::SourceManager sources;
+            std::vector<ParsedFile> files;
+            if (!parseInputs(entries, manifest, files, sources, config_error))
+            {
+                err << config_error << '\n';
+                return 1;
+            }
+            const bool use_cache =
+                config_bool(settings, "cache", true) &&
+                !(parsed->provided("no_cache") &&
+                  parsed->get<bool>("no_cache"));
+            fs::path cache_path;
+            if (use_cache)
+            {
+                std::ostringstream cache_input;
+                for (const ParsedFile &file : files)
+                {
+                    const std::string path = file.path.generic_string();
+                    cache_input << path.size() << ':' << path << ':'
+                                << file.ast.source.size() << ':'
+                                << file.ast.source;
+                }
+                const std::string key = crypto::SHA256::hash(
+                                            "cora-vet-v1\n" + cache_input.str())
+                                            .hex();
+                const fs::path cache_root =
+                    manifest ? manifest->root : entries.front().parent_path();
+                cache_path = cache_root / ".cora-cache" / "vet" / (key + ".ok");
+                std::error_code cache_error;
+                if (fs::is_regular_file(cache_path, cache_error))
+                {
+                    std::ifstream marker(cache_path, std::ios::binary);
+                    std::string marker_contents;
+                    std::getline(marker, marker_contents);
+                    if (marker && marker_contents == "Cora vet analysis passed")
+                    {
+                        if (config_bool(settings, "verbose", false))
+                            out << "vet cache hit: " << files.size()
+                                << " source file(s)\n";
+                        return 0;
+                    }
+                }
+            }
+            std::vector<frontend::SourceUnit> units;
+            for (const ParsedFile &file : files)
+                units.push_back(
+                    {&file.ast, file.path.string(), file.path.stem().string(),
+                     file.ast.file_id});
+            frontend::LowerResult lowered = frontend::lower(units);
+            if (!lowered.ok())
+            {
+                for (const std::string &message : lowered.errors)
+                    err << message << '\n';
+                return 1;
+            }
+            sema::SymbolTable symbols;
+            std::vector<std::string> name_errors;
+            if (!sema::NameResolver{}.resolve(lowered.cir, symbols, name_errors))
+            {
+                for (const std::string &message : name_errors)
+                    err << message << '\n';
+                return 1;
+            }
+            const air::AIRModule analysis =
+                air::SemanticAnalyzer{}.analyze(lowered.cir);
+            const auto borrow_errors =
+                sema::BorrowChecker{}.check(lowered.cir);
+            if (!analysis.verified || !borrow_errors.empty())
+            {
+                for (const std::string &message : analysis.errors)
+                    err << message << '\n';
+                for (const sema::BorrowError &borrow : borrow_errors)
+                    err << borrow.message << '\n';
+                return 1;
+            }
+            if (use_cache)
+            {
+                std::error_code cache_error;
+                fs::create_directories(cache_path.parent_path(), cache_error);
+                if (!cache_error)
+                {
+                    std::ofstream marker(cache_path, std::ios::binary);
+                    if (!marker)
+                        cache_error = std::make_error_code(
+                            std::errc::permission_denied);
+                    else
+                    {
+                        marker << "Cora vet analysis passed\n";
+                        if (!marker)
+                            cache_error =
+                                std::make_error_code(std::errc::io_error);
+                    }
+                }
+                if (cache_error)
+                    err << "cora vet: warning: unable to write analysis cache: "
+                        << cache_error.message() << '\n';
+            }
+            if (config_bool(settings, "verbose", false))
+                out << "vet passed: " << files.size() << " source file(s)\n";
+            return 0;
+        }
     } // namespace
 
     int Driver::run(int argc, const char *const *argv, std::ostream &out,
                     std::ostream &err) const
     {
+        if (argc > 1 &&
+            (std::string_view(argv[1]) == "fmt" ||
+             std::string_view(argv[1]) == "vet"))
+        {
+            const std::string_view tool = argv[1];
+            std::vector<const char *> tool_arguments;
+            tool_arguments.reserve(static_cast<std::size_t>(argc - 1));
+            tool_arguments.push_back(tool == "fmt" ? "cora fmt" : "cora vet");
+            for (int index = 2; index < argc; ++index)
+                tool_arguments.push_back(argv[index]);
+            return run_tool_command(tool,
+                                    static_cast<int>(tool_arguments.size()),
+                                    tool_arguments.data(), out, err);
+        }
+
         argparse::ArgumentParser parser(
             "cora", "The Cora programming language compiler");
         parser.add_argument("paths")
@@ -649,6 +1192,16 @@ namespace cora::driver
         if (!compilation.lowered.ok())
         {
             printDumpErrors(err, compilation);
+            return 1;
+        }
+
+        sema::SymbolTable symbols;
+        std::vector<std::string> name_errors;
+        if (!sema::NameResolver{}.resolve(compilation.lowered.cir, symbols,
+                                          name_errors))
+        {
+            for (const std::string &message : name_errors)
+                err << message << '\n';
             return 1;
         }
 

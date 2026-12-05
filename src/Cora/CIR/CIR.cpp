@@ -151,6 +151,23 @@ namespace cora::cir
         out << "CIR bodies=" << bodies.size() << " strings=" << strings.size()
             << " types=" << types.size() << " errors=" << errors.size() << '\n';
 
+        for (const Import &import : imports)
+        {
+            out << "import " << import.module;
+            if (!import.symbols.empty())
+            {
+                out << "::{";
+                for (std::size_t index = 0; index < import.symbols.size(); ++index)
+                {
+                    if (index != 0)
+                        out << ", ";
+                    out << import.symbols[index];
+                }
+                out << '}';
+            }
+            out << '\n';
+        }
+
         for (std::size_t body_index = 0; body_index < bodies.size(); ++body_index)
         {
             const Body &body = bodies[body_index];

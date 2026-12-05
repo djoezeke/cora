@@ -8,11 +8,26 @@ namespace cora::sema
         bool ok = true;
         for (const cir::Body &body : module.bodies)
         {
-            if (!body.name.empty() &&
-                !symbols.declare({body.name, Symbol::Kind::Function, 0, false, false}))
+            if (body.name.empty())
+                continue;
+            const Symbol::Kind kind =
+                body.is_function ? Symbol::Kind::Function : Symbol::Kind::Type;
+            if (!symbols.declare({body.name, kind, 0, false, false}))
             {
                 errors.push_back("duplicate declaration: " + body.name);
                 ok = false;
+            }
+        }
+        for (const cir::CIR::Import &import : module.imports)
+        {
+            for (const std::string &name : import.symbols)
+            {
+                if (symbols.lookup(name) == nullptr)
+                {
+                    errors.push_back("unresolved imported name '" + name +
+                                     "' from '" + import.module + "'");
+                    ok = false;
+                }
             }
         }
         return ok;

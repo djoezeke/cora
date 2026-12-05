@@ -1,4 +1,5 @@
 #include <Cora/Frontend/Lower.h>
+#include <Cora/Support/ImportSyntax.h>
 
 #include <algorithm>
 #include <cctype>
@@ -31,7 +32,7 @@ namespace cora::frontend
 
         class Lowerer final
         {
-        public:
+          public:
             explicit Lowerer(LowerResult &result)
                 : m_result(result), m_cir(result.cir)
             {
@@ -51,7 +52,7 @@ namespace cora::frontend
                 }
             }
 
-        private:
+          private:
             static bool isComparison(Token::Tag tag) noexcept
             {
                 switch (tag)
@@ -432,6 +433,20 @@ namespace cora::frontend
                     ast.extra(root.extra_data.at, root.extra_data.count);
                 for (const Node::NIndex decl : decls)
                 {
+                    if (ast.tag(decl) == Node::Tag::ImportDecl)
+                    {
+                        const cir::TIndex token = ast.mainToken(decl);
+                        const support::ImportSyntax import =
+                            support::parse_import_syntax(ast.tokenText(token));
+                        if (import.valid)
+                        {
+                            cir::CIR::Import lowered_import;
+                            lowered_import.module = import.module;
+                            lowered_import.symbols = import.symbols;
+                            m_cir.imports.push_back(std::move(lowered_import));
+                        }
+                        continue;
+                    }
                     if (ast.tag(decl) == Node::Tag::FnDecl)
                     {
                         collectFunctionSignature(ast, decl);

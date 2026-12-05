@@ -275,3 +275,84 @@ pub func main() -> u32 {
     REQUIRE_FALSE(fs::exists(project.root / "src" / "main.c"));
     REQUIRE_FALSE(fs::exists(project.root / "src" / "main.ll"));
 }
+
+TEST_CASE("driver resolves selected imports and emits both backends",
+          "[driver][integration][import]")
+{
+    TemporaryProject project;
+    writeFile(project.root / "src" / "main.cora", R"(
+import "calc::{add}";
+pub func main() -> u32 { return add(2, 3); }
+)");
+    std::ostringstream out;
+    std::ostringstream err;
+    const int result = runDriver(
+        {"--emit", "c", "--emit", "llvm-ir", project.root.string()}, out, err);
+    INFO("stderr: " << err.str());
+    REQUIRE(result == 0);
+    REQUIRE(fs::is_regular_file(project.root / "src" / "main.c"));
+    REQUIRE(fs::is_regular_file(project.root / "src" / "main.ll"));
+}
+
+TEST_CASE("driver rejects selected names absent from the imported modules",
+          "[driver][integration][import]")
+{
+    TemporaryProject project;
+    writeFile(project.root / "src" / "main.cora", R"(
+import "calc::{missing}";
+pub func main() -> u32 { return 0; }
+)");
+    std::ostringstream out;
+    std::ostringstream err;
+    REQUIRE(runDriver({"check", project.root.string()}, out, err) == 1);
+    REQUIRE(err.str().find("unresolved imported name 'missing'") !=
+            std::string::npos);
+}
+
+TEST_CASE("formatter and vet commands read their dedicated config files",
+          "[driver][tools]")
+{
+    TemporaryProject project;
+    const fs::path source = project.root / "src" / "main.cora";
+    writeFile(source, "pub func main() -> u32 {\nreturn 0;\n}\n");
+    writeFile(project.root / "corafmt.toml",
+              "indent_width = 2\nuse_tabs = false\n");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    REQUIRE(runDriver({"fmt", "--check", source.string()}, out, err) == 1);
+    REQUIRE(err.str().find("needs formatting") != std::string::npos);
+    err.str({});
+    err.clear();
+    REQUIRE(runDriver({"fmt", source.string()}, out, err) == 0);
+    std::ifstream formatted_file(source, std::ios::binary);
+    std::ostringstream formatted;
+    formatted << formatted_file.rdbuf();
+    REQUIRE(formatted.str().find("  return 0;") != std::string::npos);
+
+    writeFile(project.root / "coravet.toml", "verbose = true\n");
+    err.str({});
+    err.clear();
+    REQUIRE(runDriver({"vet", source.string()}, out, err) == 0);
+    REQUIRE(out.str().find("vet passed: 1 source file(s)") !=
+            std::string::npos);
+    out.str({});
+    out.clear();
+    REQUIRE(runDriver({"vet", source.string()}, out, err) == 0);
+    REQUIRE(out.str().find("vet cache hit: 1 source file(s)") !=
+            std::string::npos);
+
+    std::error_code remove_error;
+    fs::remove(project.root / "corafmt.toml", remove_error);
+    writeFile(project.root / "cora.toml",
+              "[project]\nname = \"formatter-config-test\"\n"
+              "[tool.fmt]\nindent_width = 3\n");
+    writeFile(source, "pub func main() -> u32 {\nreturn 0;\n}\n");
+    err.str({});
+    err.clear();
+    REQUIRE(runDriver({"fmt", source.string()}, out, err) == 0);
+    std::ifstream project_formatted_file(source, std::ios::binary);
+    std::ostringstream project_formatted;
+    project_formatted << project_formatted_file.rdbuf();
+    REQUIRE(project_formatted.str().find("   return 0;") != std::string::npos);
+}
