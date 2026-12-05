@@ -371,15 +371,9 @@ namespace cora::ast
         return list[data.fn_decl.param_count];
     }
 
-    void AST::copyTokens(const lexer::TokenPool &pool)
+    void AST::copyTokens(const lexer::TokenList<> &pool)
     {
-        tokens.clear();
-        tokens.reserve(pool.size());
-        for (std::size_t index = 0; index < pool.size(); ++index)
-        {
-            tokens.allocate(pool.tag(index), pool.start(index), pool.end(index),
-                            pool.flag(index), pool.value(index));
-        }
+        tokens = pool;
     }
 
     std::size_t AST::contentTokenCount() const noexcept

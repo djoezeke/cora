@@ -6,6 +6,7 @@
 #include <Cora/Driver/Driver.h>
 #include <Cora/Driver/Manifest.h>
 #include <Cora/Frontend/Lower.h>
+#include <Cora/Lexer/Lexer.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Sema/BorrowChecker.h>
@@ -395,12 +396,20 @@ namespace cora::driver
                     return false;
                 }
 
-                diag::DiagnosticEngine diagnostics;
-                parser::Parser parser(sm, diagnostics);
-                parser.parse(*file_id);
                 ParsedFile parsed;
                 parsed.path = path;
-                parsed.ast = parser.take();
+                parsed.ast.file_id = *file_id;
+                const core::SourceFile *source_file = sm.get_file(*file_id);
+                if (source_file == nullptr)
+                {
+                    error = "cannot access loaded source file: " + path.string();
+                    return false;
+                }
+                parsed.ast.source.assign(source_file->GetContent());
+                parsed.ast.tokens =
+                    lexer::Lexer(parsed.ast.source).lex();
+                parser::Parser parser(parsed.ast);
+                (void)parser.parse();
                 if (!parsed.ast.errors.empty())
                 {
                     std::ostringstream message;
@@ -980,9 +989,12 @@ namespace cora::driver
                     core::SourceManager source_manager;
                     const auto file_id =
                         source_manager.add_virtual_file(path.string(), source);
-                    diag::DiagnosticEngine diagnostics;
-                    parser::Parser source_parser(source_manager, diagnostics);
-                    const ast::AST &syntax = source_parser.parse(file_id);
+                    ast::AST syntax_ast;
+                    syntax_ast.file_id = file_id;
+                    syntax_ast.source = source;
+                    syntax_ast.tokens = lexer::Lexer(syntax_ast.source).lex();
+                    parser::Parser source_parser(syntax_ast);
+                    const ast::AST &syntax = source_parser.parse();
                     if (!syntax.errors.empty())
                     {
                         ParsedFile file{path, syntax};
@@ -994,11 +1006,14 @@ namespace cora::driver
                     core::SourceManager formatted_sources;
                     const auto formatted_file =
                         formatted_sources.add_virtual_file(path.string(), joined);
-                    diag::DiagnosticEngine formatted_diagnostics;
-                    parser::Parser formatted_parser(formatted_sources,
-                                                    formatted_diagnostics);
+                    ast::AST formatted_ast;
+                    formatted_ast.file_id = formatted_file;
+                    formatted_ast.source = joined;
+                    formatted_ast.tokens =
+                        lexer::Lexer(formatted_ast.source).lex();
+                    parser::Parser formatted_parser(formatted_ast);
                     const ast::AST &formatted_syntax =
-                        formatted_parser.parse(formatted_file);
+                        formatted_parser.parse();
                     if (!formatted_syntax.errors.empty())
                     {
                         ParsedFile file{path, formatted_syntax};

@@ -139,343 +139,66 @@ namespace cora::parser
     // -----------------------------------------------------------------------
     // Construction / lifecycle
     // -----------------------------------------------------------------------
-    Parser::Parser(SourceManager &sm, DiagnosticEngine &de, Config config)
-        : m_SM(sm), m_DE(de), m_config(config)
+
+    Parser::Parser(ast::AST &ast, Config config)
+        : m_ast(ast), m_config(config)
     {
     }
 
-    Parser::~Parser() = default;
-
-    void Parser::reset()
+    const ast::AST &Parser::parse()
     {
-        m_lexer.reset();
-        m_stream.clear();
-        m_ast = ast::AST{};
-        m_incremental = {};
-        m_fileId = INVALID_FILE_ID;
-        m_hasAST = false;
-        m_limit = 0;
-        m_hitLimit = false;
-        m_emitting = true;
+        m_ast.nodes.clear();
+        m_ast.extra_data.clear();
+        m_ast.extra_data.push_back(Node::ENull);
+        m_ast.root = Node::NNull;
+        m_ast.errors.clear();
+        m_ast.decls.clear();
+        m_ast.node_first_token.clear();
+        m_ast.node_last_token.clear();
         m_topLevel.clear();
-    }
-
-    void Parser::prepareLexer(FileID file)
-    {
-        m_fileId = file;
-        m_lexer = std::make_unique<lexer::Lexer>(file, m_SM, m_DE,
-                                                 m_config.lexer);
-    }
-
-    const ast::AST &Parser::parse(FileID file)
-    {
-        m_incremental = {};
-        prepareLexer(file);
-        m_stream.clear();
-        m_lexer->lex(m_stream);
-        m_hasAST = false;
-        buildFull();
-        m_hasAST = true;
-        return m_ast;
-    }
-
-    const ast::AST &Parser::parse(std::string_view source, FileID file)
-    {
-        if (m_hasAST && m_lexer != nullptr &&
-            (file == INVALID_FILE_ID || file == m_fileId))
-        {
-            return update(source);
-        }
-
-        m_incremental = {};
-        if (m_lexer == nullptr || m_fileId != file)
-        {
-            prepareLexer(file);
-        }
-
-        m_stream.clear();
-        (void)m_lexer->update(source, m_stream);
-        m_hasAST = false;
-        buildFull();
-        m_hasAST = true;
-        return m_ast;
-    }
-
-    const ast::AST &Parser::update(std::string_view source)
-    {
-        if (!m_hasAST || m_lexer == nullptr)
-        {
-            return parse(source, m_fileId);
-        }
-
-        m_incremental = {};
-        const lexer::Lexer::IncrementalResult lexed =
-            m_lexer->update(source, m_stream);
-        m_incremental.changed = lexed.changed;
-        m_incremental.prefix_tokens = lexed.prefix_tokens;
-        m_incremental.suffix_tokens = lexed.suffix_tokens;
-        m_incremental.lexed_tokens = lexed.relexed_tokens;
-        m_incremental.lexed_bytes = lexed.relexed_bytes;
-
-        if (!lexed.changed)
-        {
-            m_incremental.reused_ast = true;
-            m_incremental.prefix_decls = m_ast.decls.size();
-            m_incremental.reused_nodes = m_ast.nodeCount();
-            m_incremental.reused_tokens = m_ast.contentTokenCount();
-            m_incremental.reparsed_token_start = m_ast.contentTokenCount();
-            m_incremental.reparsed_token_end = m_ast.contentTokenCount();
-            return m_ast;
-        }
-
-        const std::size_t old_content = m_ast.contentTokenCount();
-        const std::size_t new_content = contentTokenCount();
-        const std::size_t prefix_end =
-            std::min(lexed.prefix_tokens, std::min(old_content, new_content));
-        const std::size_t suffix_tokens =
-            std::min(lexed.suffix_tokens, std::min(old_content, new_content));
-        const std::size_t old_suffix_start = old_content - suffix_tokens;
-        const std::size_t new_suffix_start = new_content - suffix_tokens;
-        const std::int64_t token_delta =
-            static_cast<std::int64_t>(new_content) -
-            static_cast<std::int64_t>(old_content);
-        const std::int64_t byte_delta =
-            static_cast<std::int64_t>(m_lexer->source().size()) -
-            static_cast<std::int64_t>(m_ast.source.size());
-
-        ast::AST previous = std::move(m_ast);
-        m_ast = ast::AST{};
-
-        if (m_config.reuseIncremental && !lexed.full_relex &&
-            !previous.decls.empty())
-        {
-            std::vector<const ast::DeclInfo *> prefix_decls;
-            std::size_t prefix_count = 0;
-            for (const ast::DeclInfo &decl : previous.decls)
-            {
-                if (decl.first_token == Node::TNull ||
-                    decl.last_token == Node::TNull ||
-                    decl.last_token >= prefix_end)
-                {
-                    break;
-                }
-                prefix_decls.push_back(&decl);
-                ++prefix_count;
-            }
-
-            std::vector<const ast::DeclInfo *> suffix_decls;
-            for (std::size_t index = previous.decls.size();
-                 index > prefix_count; --index)
-            {
-                const ast::DeclInfo &decl = previous.decls[index - 1];
-                if (decl.first_token == Node::TNull ||
-                    decl.last_token == Node::TNull ||
-                    decl.first_token < old_suffix_start)
-                {
-                    break;
-                }
-                suffix_decls.push_back(&decl);
-            }
-            std::reverse(suffix_decls.begin(), suffix_decls.end());
-
-            std::size_t parse_start = prefix_end;
-            const std::size_t suffix_first_index =
-                previous.decls.size() - suffix_decls.size();
-            if (prefix_count < previous.decls.size())
-            {
-                const ast::DeclInfo &next = previous.decls[prefix_count];
-                if (next.first_token != Node::TNull)
-                {
-                    if (prefix_count >= suffix_first_index)
-                    {
-                        // Everything after the prefix is reused suffix, so
-                        // there is nothing left to parse.
-                        parse_start = std::min(
-                            new_content,
-                            static_cast<std::size_t>(
-                                static_cast<std::int64_t>(next.first_token) +
-                                token_delta));
-                    }
-                    else
-                    {
-                        parse_start = std::min(
-                            parse_start,
-                            static_cast<std::size_t>(next.first_token));
-                    }
-                }
-            }
-
-            std::size_t parse_end = new_suffix_start;
-            if (!suffix_decls.empty())
-            {
-                parse_end = static_cast<std::size_t>(suffix_decls.front()
-                                                         ->first_token +
-                                                     token_delta);
-            }
-
-            parse_end = std::min(parse_end, new_content);
-            parse_start = std::min(parse_start, parse_end);
-
-            if (buildIncrementalAttempt(previous, prefix_decls, suffix_decls,
-                                        parse_start, parse_end, token_delta,
-                                        byte_delta))
-            {
-                m_hasAST = true;
-                return m_ast;
-            }
-        }
-
-        m_incremental = {};
-        m_incremental.changed = true;
-        m_incremental.prefix_tokens = lexed.prefix_tokens;
-        m_incremental.suffix_tokens = lexed.suffix_tokens;
-        m_incremental.lexed_tokens = lexed.relexed_tokens;
-        m_incremental.lexed_bytes = lexed.relexed_bytes;
-        buildFull();
-        m_hasAST = true;
-        return m_ast;
-    }
-
-    ast::AST Parser::take()
-    {
-        ast::AST result = std::move(m_ast);
-        m_ast = ast::AST{};
-        m_hasAST = false;
-        return result;
-    }
-
-    // -----------------------------------------------------------------------
-    // Full parse / AST assembly
-    // -----------------------------------------------------------------------
-    void Parser::beginAST()
-    {
-        m_ast.clear();
-        m_ast.file_id = m_fileId;
-        m_topLevel.clear();
+        m_cursor = 0;
         m_limit = contentTokenCount();
-        m_hitLimit = false;
         m_emitting = true;
-    }
 
-    void Parser::copyTokensToAST()
-    {
-        m_ast.copyTokens(m_stream.pool());
-        m_ast.source.assign(m_lexer->source());
-        m_ast.file_id = m_fileId;
-    }
+        for (std::size_t index = 0; index < m_limit; ++index)
+        {
+            const Tag tag = m_ast.tokens.tag(index);
+            if (tag > Tag::ERROR_START && tag < Tag::ERROR_END)
+            {
+                DiagID id = DiagID::err_invalid_char;
+                if (tag == Tag::T_ERR_UNTERMINATED_STRING)
+                    id = DiagID::err_unterminated_string;
+                else if (tag == Tag::T_ERR_UNTERMINATED_CHAR)
+                    id = DiagID::err_unterminated_char;
+                else if (tag == Tag::T_ERR_INVALID_UTF8)
+                    id = DiagID::err_invalid_utf8;
+                report(id, tokenSpan(static_cast<Node::TIndex>(index)),
+                       "invalid token: " +
+                           std::string(token_display_name(tag)));
+            }
+        }
 
-    void Parser::buildFull()
-    {
-        beginAST();
-        copyTokensToAST();
-        (void)m_stream.reset(0);
-        m_limit = contentTokenCount();
         parseTopLevelList();
         finishRoot();
-
-        m_incremental.full_parse = true;
-        m_incremental.reparsed_decls = m_ast.decls.size();
-        m_incremental.reparsed_nodes = m_ast.nodeCount();
-        m_incremental.reparsed_tokens = m_limit;
-        m_incremental.reparsed_token_start = 0;
-        m_incremental.reparsed_token_end = m_limit;
-    }
-
-    bool Parser::buildIncrementalAttempt(
-        const ast::AST &previous,
-        const std::vector<const ast::DeclInfo *> &prefix_decls,
-        const std::vector<const ast::DeclInfo *> &suffix_decls,
-        std::size_t parse_start, std::size_t parse_end,
-        std::int64_t token_delta, std::int64_t byte_delta)
-    {
-        if (parse_start > parse_end || parse_end > contentTokenCount())
-        {
-            return false;
-        }
-
-        beginAST();
-        copyTokensToAST();
-
-        std::size_t reused_nodes = 0;
-        for (const ast::DeclInfo *decl : prefix_decls)
-        {
-            const ast::DeclInfo copied =
-                m_ast.appendDeclaration(previous, *decl, 0, 0);
-            if (copied.node == Node::NNull || copied.node_begin >= copied.node_end)
-            {
-                return false;
-            }
-            reused_nodes += copied.node_end - copied.node_begin;
-            addCopiedDecl(copied);
-        }
-
-        copyPrefixErrors(previous, prefix_decls);
-
-        m_limit = parse_end;
-        m_stream.reset(parse_start);
-        parseTopLevelList();
-
-        // A recovery operation must not bleed into the reused suffix.
-        if (cursor() > parse_end)
-        {
-            m_stream.reset(parse_end);
-        }
-
-        copySuffixErrors(previous, suffix_decls, byte_delta);
-
-        for (const ast::DeclInfo *decl : suffix_decls)
-        {
-            const ast::DeclInfo copied = m_ast.appendDeclaration(
-                previous, *decl, token_delta, byte_delta);
-            if (copied.node == Node::NNull || copied.node_begin >= copied.node_end)
-            {
-                return false;
-            }
-            reused_nodes += copied.node_end - copied.node_begin;
-            addCopiedDecl(copied);
-        }
-
-        finishRoot();
-
-        const std::size_t total_decls = m_ast.decls.size();
-        m_incremental.prefix_decls = prefix_decls.size();
-        m_incremental.suffix_decls = suffix_decls.size();
-        m_incremental.reparsed_decls =
-            total_decls - prefix_decls.size() - suffix_decls.size();
-        m_incremental.reused_nodes = reused_nodes;
-        m_incremental.reparsed_nodes =
-            m_ast.nodeCount() > reused_nodes + 1
-                ? m_ast.nodeCount() - reused_nodes - 1
-                : 0;
-        m_incremental.reparsed_tokens = parse_end - parse_start;
-        m_incremental.reparsed_token_start = parse_start;
-        m_incremental.reparsed_token_end = parse_end;
-        m_incremental.reused_tokens =
-            parse_start + (contentTokenCount() - parse_end);
-        m_incremental.full_parse = false;
-        return true;
+        return m_ast;
     }
 
     void Parser::finishRoot()
     {
-        const ast::AST::EIndex extras = m_ast.addExtra(m_topLevel);
         Node::Data data{};
-        data.extra_data.at = extras;
+        data.extra_data.at = m_ast.addExtra(m_topLevel);
         data.extra_data.count = static_cast<std::uint32_t>(m_topLevel.size());
-
-        Node::TIndex first = Node::TNull;
-        Node::TIndex last = Node::TNull;
-        if (!m_topLevel.empty())
-        {
-            first = m_ast.firstToken(m_topLevel.front());
-            last = m_ast.lastToken(m_topLevel.back());
-        }
-
+        const Node::TIndex first =
+            m_topLevel.empty() ? Node::TNull
+                               : m_ast.firstToken(m_topLevel.front());
+        const Node::TIndex last =
+            m_topLevel.empty() ? Node::TNull
+                               : m_ast.lastToken(m_topLevel.back());
         m_ast.root = m_ast.addNode(Node::Tag::Root, Node::TNull, data, first,
                                    last);
     }
 
-    void Parser::addParsedDecl(ast::Node::NIndex node, std::size_t node_begin,
+    void Parser::addParsedDecl(Node::NIndex node, std::size_t node_begin,
                                std::size_t extra_begin)
     {
         if (!isNode(node))
@@ -502,7 +225,6 @@ namespace cora::parser
         decl.extra_end = static_cast<Node::EIndex>(m_ast.extra_data.size());
         decl.first_token = first;
         decl.last_token = last;
-
         if (first != Node::TNull)
         {
             decl.start_offset = static_cast<std::uint32_t>(
@@ -513,65 +235,8 @@ namespace cora::parser
             decl.end_offset =
                 static_cast<std::uint32_t>(m_ast.token(last).loc.end);
         }
-
         m_ast.decls.push_back(decl);
         m_topLevel.push_back(node);
-    }
-
-    void Parser::addCopiedDecl(const ast::DeclInfo &decl)
-    {
-        if (decl.node == Node::NNull)
-        {
-            return;
-        }
-        m_ast.decls.push_back(decl);
-        m_topLevel.push_back(decl.node);
-    }
-
-    void Parser::copyPrefixErrors(
-        const ast::AST &previous,
-        const std::vector<const ast::DeclInfo *> &decls)
-    {
-        for (const ast::ParseError &error : previous.errors)
-        {
-            for (const ast::DeclInfo *decl : decls)
-            {
-                if (error.span.start_offset >= decl->start_offset &&
-                    error.span.end_offset <= decl->end_offset)
-                {
-                    m_ast.errors.push_back(error);
-                    break;
-                }
-            }
-        }
-    }
-
-    void Parser::copySuffixErrors(
-        const ast::AST &previous,
-        const std::vector<const ast::DeclInfo *> &decls,
-        std::int64_t byte_delta)
-    {
-        for (const ast::ParseError &error : previous.errors)
-        {
-            for (const ast::DeclInfo *decl : decls)
-            {
-                if (error.span.start_offset < decl->start_offset ||
-                    error.span.end_offset > decl->end_offset)
-                {
-                    continue;
-                }
-
-                ast::ParseError shifted = error;
-                shifted.span.start_offset = static_cast<std::uint32_t>(
-                    static_cast<std::int64_t>(error.span.start_offset) +
-                    byte_delta);
-                shifted.span.end_offset = static_cast<std::uint32_t>(
-                    static_cast<std::int64_t>(error.span.end_offset) +
-                    byte_delta);
-                m_ast.errors.push_back(std::move(shifted));
-                break;
-            }
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -579,20 +244,19 @@ namespace cora::parser
     // -----------------------------------------------------------------------
     Token Parser::peek(std::size_t lookahead) const
     {
-        const std::size_t limit = std::min(m_limit, m_stream.size());
-        const std::size_t index = m_stream.cursor() + lookahead;
+        const std::size_t limit = std::min(m_limit, m_ast.tokens.size());
+        const std::size_t index = m_cursor + lookahead;
         if (index < limit)
         {
-            return m_stream.token(index);
+            return m_ast.tokens.token(index);
         }
 
         Token eof{};
         eof.tag = Tag::T_EOF;
-        std::size_t offset = m_lexer != nullptr ? m_lexer->source().size()
-                                                : m_ast.source.size();
-        if (limit < m_stream.size())
+        std::size_t offset = m_ast.source.size();
+        if (limit < m_ast.tokens.size())
         {
-            offset = m_stream.start(limit);
+            offset = m_ast.tokens.start(limit);
         }
         eof.loc.start = offset;
         eof.loc.end = offset;
@@ -610,7 +274,7 @@ namespace cora::parser
         {
             return peek();
         }
-        return m_stream.consume();
+        return m_ast.tokens.token(m_cursor++);
     }
 
     bool Parser::check(Token::Tag tag) const
@@ -638,40 +302,40 @@ namespace cora::parser
         return false;
     }
 
-    bool Parser::atEnd()
+    bool Parser::atEnd() const
     {
-        const std::size_t limit = std::min(m_limit, m_stream.size());
-        return m_stream.cursor() >= limit;
+        const std::size_t limit = std::min(m_limit, m_ast.tokens.size());
+        return !m_emitting || m_cursor >= limit;
     }
 
     ast::Node::TIndex Parser::currentIndex() const noexcept
     {
-        const std::size_t limit = std::min(m_limit, m_stream.size());
-        if (m_stream.cursor() >= limit)
+        const std::size_t limit = std::min(m_limit, m_ast.tokens.size());
+        if (m_cursor >= limit)
         {
             return Node::TNull;
         }
-        return static_cast<Node::TIndex>(m_stream.cursor());
+        return static_cast<Node::TIndex>(m_cursor);
     }
 
     ast::Node::TIndex Parser::previousIndex() const noexcept
     {
-        if (m_stream.cursor() == 0)
+        if (m_cursor == 0)
         {
             return Node::TNull;
         }
-        return static_cast<Node::TIndex>(m_stream.cursor() - 1);
+        return static_cast<Node::TIndex>(m_cursor - 1);
     }
 
     std::size_t Parser::contentTokenCount() const noexcept
     {
-        if (m_stream.size() == 0)
+        if (m_ast.tokens.size() == 0)
         {
             return 0;
         }
-        return m_stream.tag(m_stream.size() - 1) == Tag::T_EOF
-                   ? m_stream.size() - 1
-                   : m_stream.size();
+        return m_ast.tokens.tag(m_ast.tokens.size() - 1) == Tag::T_EOF
+                   ? m_ast.tokens.size() - 1
+                   : m_ast.tokens.size();
     }
 
     void Parser::markLimitIfNeeded()
@@ -681,11 +345,11 @@ namespace cora::parser
 
     bool Parser::isIdentifierText(std::size_t index, std::string_view text) const
     {
-        if (index >= m_stream.size())
+        if (index >= m_ast.tokens.size())
         {
             return false;
         }
-        return m_stream.spelling(index) == text;
+        return m_ast.tokenText(static_cast<Node::TIndex>(index)) == text;
     }
 
     bool Parser::looksLikeGenericArgs() const
@@ -697,20 +361,21 @@ namespace cora::parser
 
         // Require `name<...` to be adjacent, which makes ordinary comparisons
         // such as `a < b` much less likely to be mistaken for generic args.
-        const std::size_t open = m_stream.cursor();
-        if (open == 0 || m_stream.end(open - 1) != m_stream.start(open))
+        const std::size_t open = m_cursor;
+        if (open == 0 ||
+            m_ast.tokens.end(open - 1) != m_ast.tokens.start(open))
         {
             return false;
         }
 
         std::size_t index = open + 1;
         int depth = 1;
-        const std::size_t limit = std::min(m_limit, m_stream.size());
+        const std::size_t limit = std::min(m_limit, m_ast.tokens.size());
         const std::size_t scan_end = std::min(limit, index + 128);
 
         for (; index < scan_end; ++index)
         {
-            const Tag tag = m_stream.tag(index);
+            const Tag tag = m_ast.tokens.tag(index);
             switch (tag)
             {
             case Tag::T_LT:
@@ -749,7 +414,7 @@ namespace cora::parser
             if (depth <= 0)
             {
                 const Tag next =
-                    index + 1 < limit ? m_stream.tag(index + 1) : Tag::T_EOF;
+                    index + 1 < limit ? m_ast.tokens.tag(index + 1) : Tag::T_EOF;
                 return next == Tag::T_LPAREN || next == Tag::T_LCURLY ||
                        next == Tag::T_COLONCOLON || next == Tag::T_DOT;
             }
@@ -780,17 +445,9 @@ namespace cora::parser
         error.span = span;
         error.message = std::move(message);
         m_ast.errors.push_back(std::move(error));
-
-        if (!m_config.emitDiagnostics || !m_DE.is_enabled(id))
+        if (!m_config.errorRecovery)
         {
-            return;
-        }
-
-        const std::string &text = m_ast.errors.back().message;
-        DiagnosticBuilder builder = m_DE.diag(id, span);
-        if (builder.active())
-        {
-            builder.message(text);
+            m_emitting = false;
         }
     }
 
@@ -826,20 +483,23 @@ namespace cora::parser
 
     SourceSpan Parser::tokenSpan(ast::Node::TIndex index) const
     {
-        if (index == Node::TNull || index >= m_stream.size())
+        if (index == Node::TNull || index >= m_ast.tokens.size())
         {
             const Token eof = peek();
-            return SourceSpan{m_fileId, static_cast<std::uint32_t>(eof.loc.start),
+            return SourceSpan{m_ast.file_id,
+                              static_cast<std::uint32_t>(eof.loc.start),
                               static_cast<std::uint32_t>(eof.loc.end)};
         }
-        return SourceSpan{m_fileId,
-                          static_cast<std::uint32_t>(m_stream.start(index)),
-                          static_cast<std::uint32_t>(m_stream.end(index))};
+        return SourceSpan{
+            m_ast.file_id,
+            static_cast<std::uint32_t>(m_ast.tokens.start(index)),
+            static_cast<std::uint32_t>(m_ast.tokens.end(index))};
     }
 
     SourceSpan Parser::tokenSpan(const Token &token) const
     {
-        return SourceSpan{m_fileId, static_cast<std::uint32_t>(token.loc.start),
+        return SourceSpan{m_ast.file_id,
+                          static_cast<std::uint32_t>(token.loc.start),
                           static_cast<std::uint32_t>(token.loc.end)};
     }
 
@@ -957,6 +617,10 @@ namespace cora::parser
     {
         while (!atEnd())
         {
+            if (match(Tag::T_DOC_COMMENT))
+            {
+                continue;
+            }
             if (match(Tag::T_SEMI))
             {
                 continue;
@@ -1117,6 +781,10 @@ namespace cora::parser
 
         while (!atEnd() && !check(Tag::T_RCURLY))
         {
+            if (match(Tag::T_DOC_COMMENT))
+            {
+                continue;
+            }
             if (match(Tag::T_COMMA) || match(Tag::T_SEMI))
             {
                 continue;
@@ -1557,6 +1225,10 @@ namespace cora::parser
         std::vector<Node::NIndex> statements;
         while (!atEnd() && !check(Tag::T_RCURLY))
         {
+            if (match(Tag::T_DOC_COMMENT))
+            {
+                continue;
+            }
             if (match(Tag::T_SEMI))
             {
                 continue;
@@ -1722,10 +1394,10 @@ namespace cora::parser
         if (check(Tag::T_IDENT) && peekTag(1) == Tag::T_COLON)
         {
             int depth = 0;
-            for (std::size_t index = m_stream.cursor() + 2;
+            for (std::size_t index = m_cursor + 2;
                  index < m_limit; ++index)
             {
-                const Tag tag = m_stream.tag(index);
+                const Tag tag = m_ast.tokens.tag(index);
                 if (isOpen(tag))
                 {
                     ++depth;

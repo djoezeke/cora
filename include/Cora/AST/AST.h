@@ -2,10 +2,11 @@
 #define CORA_AST_AST_H
 
 #include <Cora/AST/Node.h>
-#include <Cora/Support/SourceLocation.h>
+#include <Cora/AST/NodeList.h>
 #include <Cora/Core/DiagnosticCodes.h>
+#include <Cora/Support/SourceLocation.h>
 #include <Cora/Lexer/Token.h>
-#include <Cora/Lexer/TokenPool.h>
+#include <Cora/Lexer/TokenList.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -17,96 +18,6 @@
 
 namespace cora::ast
 {
-
-    // -----------------------------------------------------------------------
-    // NodeList — structure-of-arrays node storage
-    //
-    // This is Cora's equivalent of Zig's `Ast.NodeList = MultiArrayList(Node)`.
-    // Tags, main tokens and payloads live in three independent contiguous
-    // arrays. The parser can scan tags linearly without pulling 20-byte nodes
-    // through the cache, and the AST stays compact.
-    // -----------------------------------------------------------------------
-    class NodeList final
-    {
-    public:
-        using NIndex = Node::NIndex;
-        using TIndex = Node::TIndex;
-        using EIndex = Node::EIndex;
-        using Tag = Node::Tag;
-        using Data = Node::Data;
-
-        [[nodiscard]] std::size_t size() const noexcept { return m_tags.size(); }
-        [[nodiscard]] bool empty() const noexcept { return m_tags.empty(); }
-        [[nodiscard]] std::size_t capacity() const noexcept
-        {
-            return m_tags.capacity();
-        }
-        void reserve(std::size_t capacity)
-        {
-            m_tags.reserve(capacity);
-            m_main_tokens.reserve(capacity);
-            m_data.reserve(capacity);
-        }
-        void clear() noexcept
-        {
-            m_tags.clear();
-            m_main_tokens.clear();
-            m_data.clear();
-        }
-
-        NIndex add(Tag tag, TIndex main_token, const Data &data)
-        {
-            const NIndex index = static_cast<NIndex>(m_tags.size());
-            m_tags.push_back(tag);
-            m_main_tokens.push_back(main_token);
-            m_data.push_back(data);
-            return index;
-        }
-
-        [[nodiscard]] Tag tag(NIndex index) const noexcept
-        {
-            return m_tags[index];
-        }
-        [[nodiscard]] TIndex mainToken(NIndex index) const noexcept
-        {
-            return m_main_tokens[index];
-        }
-        [[nodiscard]] const Data &data(NIndex index) const noexcept
-        {
-            return m_data[index];
-        }
-        void setData(NIndex index, const Data &data) noexcept
-        {
-            m_data[index] = data;
-        }
-
-        [[nodiscard]] Node operator[](NIndex index) const noexcept
-        {
-            Node node{};
-            node.tag = m_tags[index];
-            node.main_token = m_main_tokens[index];
-            node.data = m_data[index];
-            return node;
-        }
-
-        [[nodiscard]] const std::vector<Tag> &tagColumn() const noexcept
-        {
-            return m_tags;
-        }
-        [[nodiscard]] const std::vector<TIndex> &mainTokenColumn() const noexcept
-        {
-            return m_main_tokens;
-        }
-        [[nodiscard]] const std::vector<Data> &dataColumn() const noexcept
-        {
-            return m_data;
-        }
-
-    private:
-        std::vector<Tag> m_tags;
-        std::vector<TIndex> m_main_tokens;
-        std::vector<Data> m_data;
-    };
 
     // -----------------------------------------------------------------------
     // Parse diagnostics
@@ -181,9 +92,9 @@ namespace cora::ast
         ~AST() = default;
 
         // -------- Storage ----------------------------------------------------
-        NodeList nodes;
+        NodeList<> nodes;
         std::vector<NIndex> extra_data{ENull};
-        lexer::TokenPool tokens;
+        lexer::TokenList<> tokens;
         std::string source;
         core::FileID file_id = core::INVALID_FILE_ID;
 
@@ -251,7 +162,7 @@ namespace cora::ast
         [[nodiscard]] NIndex returnType(NIndex fn) const noexcept;
 
         // -------- Tokens / source -------------------------------------------
-        void copyTokens(const lexer::TokenPool &pool);
+        void copyTokens(const lexer::TokenList<> &pool);
         [[nodiscard]] std::size_t contentTokenCount() const noexcept;
         [[nodiscard]] Token token(TIndex index) const;
         [[nodiscard]] std::string_view tokenText(TIndex index) const;

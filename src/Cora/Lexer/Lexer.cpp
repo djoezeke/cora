@@ -1,119 +1,61 @@
 #include <Cora/Lexer/Lexer.h>
-#include <Cora/Lexer/TokenNames.h>
-#include <Cora/Core/DiagnosticCodes.h>
-
-#include <algorithm>
-#include <charconv>
-#include <cstring>
-#include <limits>
-#include <string>
-#include <system_error>
+#include <cctype>
+#include <cstdint>
 
 namespace cora::lexer
 {
     namespace
     {
-        struct Utf8Decoded
+        struct Utf8
         {
             std::uint32_t code_point = 0;
-            std::uint8_t length = 1;
+            std::size_t length = 1;
             bool valid = false;
         };
 
-        [[nodiscard]] bool is_ascii_digit(char c) noexcept
+        [[nodiscard]] Utf8 decodeUtf8(std::string_view source,
+                                      std::size_t offset) noexcept
         {
-            return c >= '0' && c <= '9';
-        }
-
-        [[nodiscard]] bool is_ascii_alpha(char c) noexcept
-        {
-            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-        }
-
-        [[nodiscard]] bool is_ascii_alnum(char c) noexcept
-        {
-            return is_ascii_alpha(c) || is_ascii_digit(c);
-        }
-
-        [[nodiscard]] bool is_ascii_space(char c) noexcept
-        {
-            return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
-        }
-
-        [[nodiscard]] int digit_value(char c) noexcept
-        {
-            if (c >= '0' && c <= '9')
+            const unsigned char first =
+                static_cast<unsigned char>(source[offset]);
+            if (first < 0x80)
             {
-                return c - '0';
+                return {first, 1, true};
             }
-            if (c >= 'a' && c <= 'f')
-            {
-                return c - 'a' + 10;
-            }
-            if (c >= 'A' && c <= 'F')
-            {
-                return c - 'A' + 10;
-            }
-            return -1;
-        }
 
-        [[nodiscard]] bool is_unicode_space(std::uint32_t code_point) noexcept
-        {
-            return code_point == 0x0085 || code_point == 0x00A0 ||
-                   code_point == 0x1680 ||
-                   (code_point >= 0x2000 && code_point <= 0x200A) ||
-                   code_point == 0x2028 || code_point == 0x2029 ||
-                   code_point == 0x202F || code_point == 0x205F ||
-                   code_point == 0x3000 || code_point == 0xFEFF;
-        }
-
-        [[nodiscard]] Utf8Decoded decode_utf8(std::string_view text,
-                                              std::size_t offset) noexcept
-        {
-            if (offset >= text.size())
+            std::size_t length = 0;
+            std::uint32_t code_point = 0;
+            if ((first & 0xE0) == 0xC0)
+            {
+                length = 2;
+                code_point = first & 0x1F;
+            }
+            else if ((first & 0xF0) == 0xE0)
+            {
+                length = 3;
+                code_point = first & 0x0F;
+            }
+            else if ((first & 0xF8) == 0xF0)
+            {
+                length = 4;
+                code_point = first & 0x07;
+            }
+            else
             {
                 return {};
             }
 
-            const auto lead = static_cast<unsigned char>(text[offset]);
-            if (lead < 0x80)
+            if (offset + length > source.size())
             {
-                return {lead, 1, true};
+                return {};
             }
-
-            std::uint8_t length = 0;
-            std::uint32_t code_point = 0;
-            if ((lead & 0xE0) == 0xC0)
+            for (std::size_t index = 1; index < length; ++index)
             {
-                length = 2;
-                code_point = lead & 0x1F;
-            }
-            else if ((lead & 0xF0) == 0xE0)
-            {
-                length = 3;
-                code_point = lead & 0x0F;
-            }
-            else if ((lead & 0xF8) == 0xF0)
-            {
-                length = 4;
-                code_point = lead & 0x07;
-            }
-            else
-            {
-                return {0, 1, false};
-            }
-
-            if (offset + length > text.size())
-            {
-                return {0, 1, false};
-            }
-
-            for (std::uint8_t index = 1; index < length; ++index)
-            {
-                const auto byte = static_cast<unsigned char>(text[offset + index]);
+                const unsigned char byte =
+                    static_cast<unsigned char>(source[offset + index]);
                 if ((byte & 0xC0) != 0x80)
                 {
-                    return {0, 1, false};
+                    return {};
                 }
                 code_point = (code_point << 6) | (byte & 0x3F);
             }
@@ -124,1229 +66,611 @@ namespace cora::lexer
                 code_point > 0x10FFFF ||
                 (code_point >= 0xD800 && code_point <= 0xDFFF))
             {
-                return {0, 1, false};
+                return {};
             }
-
             return {code_point, length, true};
         }
 
-        void append_utf8(std::string &out, std::uint32_t code_point)
+        [[nodiscard]] bool isUnicodeSpace(std::uint32_t code_point) noexcept
         {
-            if (code_point <= 0x7F)
-            {
-                out.push_back(static_cast<char>(code_point));
-            }
-            else if (code_point <= 0x7FF)
-            {
-                out.push_back(static_cast<char>(0xC0 | (code_point >> 6)));
-                out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
-            }
-            else if (code_point <= 0xFFFF)
-            {
-                out.push_back(static_cast<char>(0xE0 | (code_point >> 12)));
-                out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
-            }
-            else
-            {
-                out.push_back(static_cast<char>(0xF0 | (code_point >> 18)));
-                out.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
-            }
+            return code_point == 0x0085 || code_point == 0x00A0 ||
+                   code_point == 0x1680 ||
+                   (code_point >= 0x2000 && code_point <= 0x200A) ||
+                   code_point == 0x2028 || code_point == 0x2029 ||
+                   code_point == 0x202F || code_point == 0x205F ||
+                   code_point == 0x3000 || code_point == 0xFEFF;
         }
 
-        [[nodiscard]] bool is_identifier_start(std::string_view text,
-                                               std::size_t offset) noexcept
+        [[nodiscard]] bool isIdentifierStart(unsigned char c) noexcept
         {
-            if (offset >= text.size())
-            {
-                return false;
-            }
-            const char c = text[offset];
-            if (is_ascii_alpha(c))
-            {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                   c == '_' || c >= 0x80;
+        }
+
+        [[nodiscard]] bool isIdentifierContinue(unsigned char c) noexcept
+        {
+            return isIdentifierStart(c) || (c >= '0' && c <= '9');
+        }
+
+        [[nodiscard]] bool isDigit(char c, unsigned base = 10) noexcept
+        {
+            if (c >= '0' && c <= '9')
+                return static_cast<unsigned>(c - '0') < base;
+            if (base == 16 && c >= 'a' && c <= 'f')
                 return true;
-            }
-            if (static_cast<unsigned char>(c) < 0x80)
-            {
-                return false;
-            }
-            const auto decoded = decode_utf8(text, offset);
-            return decoded.valid && !is_unicode_space(decoded.code_point);
+            return base == 16 && c >= 'A' && c <= 'F';
         }
 
-        [[nodiscard]] bool is_identifier_continue(std::string_view text,
-                                                  std::size_t offset) noexcept
+        [[nodiscard]] bool isHexDigit(char c) noexcept
         {
-            if (offset >= text.size())
-            {
-                return false;
-            }
-            const char c = text[offset];
-            if (is_ascii_alnum(c))
-            {
-                return true;
-            }
-            if (static_cast<unsigned char>(c) < 0x80)
-            {
-                return false;
-            }
-            const auto decoded = decode_utf8(text, offset);
-            return decoded.valid && !is_unicode_space(decoded.code_point);
+            return isDigit(c, 16);
         }
 
-        [[nodiscard]] Token::Tag keyword_tag(std::string_view text) noexcept
+        [[nodiscard]] Token::Tag keyword(std::string_view text) noexcept
         {
-            switch (text.size())
-            {
-            case 2:
-                if (text == "if") return Token::Tag::T_IF;
-                if (text == "in") return Token::Tag::T_IN;
-                if (text == "fn") return Token::Tag::T_FN;
-                break;
-            case 3:
-                if (text == "for") return Token::Tag::T_FOR;
-                if (text == "var" || text == "mut") return Token::Tag::T_VAR;
-                if (text == "let") return Token::Tag::T_LET;
-                if (text == "pub") return Token::Tag::T_EXPORT;
-                break;
-            case 4:
-                if (text == "else") return Token::Tag::T_ELSE;
-                if (text == "enum") return Token::Tag::T_ENUM;
-                if (text == "type") return Token::Tag::T_TYPE;
-                if (text == "func") return Token::Tag::T_FN;
-                if (text == "true") return Token::Tag::T_TRUE;
-                if (text == "null") return Token::Tag::T_NULLLIT;
-                if (text == "bool") return Token::Tag::T_TBOOL;
-                break;
-            case 5:
-                if (text == "const") return Token::Tag::T_CONST;
-                if (text == "while") return Token::Tag::T_WHILE;
-                if (text == "match") return Token::Tag::T_MATCH;
-                if (text == "defer") return Token::Tag::T_DEFER;
-                if (text == "break") return Token::Tag::T_BREAK;
-                if (text == "false") return Token::Tag::T_FALSE;
-                break;
-            case 6:
-                if (text == "import") return Token::Tag::T_IMPORT;
-                if (text == "struct") return Token::Tag::T_STRUCT;
-                if (text == "export") return Token::Tag::T_EXPORT;
-                if (text == "extern") return Token::Tag::T_EXTERN;
-                if (text == "return") return Token::Tag::T_RETURN;
-                break;
-            case 8:
-                if (text == "continue") return Token::Tag::T_CONTINUE;
-                break;
-            default:
-                break;
-            }
+#define CORA_KEYWORD(word, tag) \
+    if (text == word)           \
+    return Token::Tag::tag
+            CORA_KEYWORD("import", T_IMPORT);
+            CORA_KEYWORD("struct", T_STRUCT);
+            CORA_KEYWORD("enum", T_ENUM);
+            CORA_KEYWORD("type", T_TYPE);
+            CORA_KEYWORD("fn", T_FN);
+            CORA_KEYWORD("func", T_FN);
+            CORA_KEYWORD("export", T_EXPORT);
+            CORA_KEYWORD("pub", T_EXPORT);
+            CORA_KEYWORD("let", T_LET);
+            CORA_KEYWORD("var", T_VAR);
+            CORA_KEYWORD("mut", T_VAR);
+            CORA_KEYWORD("extern", T_EXTERN);
+            CORA_KEYWORD("const", T_CONST);
+            CORA_KEYWORD("if", T_IF);
+            CORA_KEYWORD("else", T_ELSE);
+            CORA_KEYWORD("while", T_WHILE);
+            CORA_KEYWORD("for", T_FOR);
+            CORA_KEYWORD("in", T_IN);
+            CORA_KEYWORD("match", T_MATCH);
+            CORA_KEYWORD("defer", T_DEFER);
+            CORA_KEYWORD("return", T_RETURN);
+            CORA_KEYWORD("break", T_BREAK);
+            CORA_KEYWORD("continue", T_CONTINUE);
+            CORA_KEYWORD("true", T_TRUE);
+            CORA_KEYWORD("false", T_FALSE);
+            CORA_KEYWORD("null", T_NULLLIT);
+            CORA_KEYWORD("bool", T_TBOOL);
+#undef CORA_KEYWORD
             return Token::Tag::T_IDENT;
         }
-
     } // namespace
 
-    Lexer::Lexer(std::uint32_t fileId, SourceManager &sm, DiagnosticEngine &de,
-                 Config config)
-        : m_config(config), m_DE(de), m_fileId(fileId)
+    Token Lexer::makeToken(Token::Tag tag, std::size_t start) const noexcept
     {
-        if (const SourceFile *file = sm.get_file(fileId); file != nullptr)
-        {
-            m_source.assign(file->GetContent());
-        }
-        m_limit = static_cast<std::uint32_t>(m_source.size());
+        Token token{};
+        token.tag = tag;
+        token.loc = Token::Loc{static_cast<std::uint32_t>(start),
+                               static_cast<std::uint32_t>(m_pos)};
+        return token;
     }
 
-    Token Lexer::next()
+    Token Lexer::next() noexcept
     {
-        m_limit = static_cast<std::uint32_t>(m_source.size());
-        if (m_offset > m_limit)
+        if (m_finished)
         {
-            m_offset = m_limit;
+            return makeToken(Token::Tag::T_EOF, m_source.size());
         }
-        return scan_token();
+
+        Token trivia{};
+        if (skipTrivia(trivia))
+        {
+            return trivia;
+        }
+        return scanToken();
     }
 
-    void Lexer::lex(TokenStream &stream)
+    TokenList<> Lexer::lex()
     {
-        stream.clear();
-        stream.set_file_id(m_fileId);
-        stream.set_interner(&m_interner);
-        stream.set_source(m_source);
-        reset();
-
+        TokenList<> tokens;
         for (;;)
         {
             const Token token = next();
-            stream.push(token, m_tokenFlag, m_tokenValue);
+            tokens.append(token);
             if (token.tag == Token::Tag::T_EOF)
             {
-                break;
+                return tokens;
             }
         }
     }
 
-    void Lexer::reset()
+    bool Lexer::skipTrivia(Token &documentation) noexcept
     {
-        m_offset = 0;
-        m_limit = static_cast<std::uint32_t>(m_source.size());
-        m_at_line_start = true;
-    }
-
-    std::uint32_t Lexer::peek_byte(std::size_t lookahead) const
-    {
-        const std::size_t position = static_cast<std::size_t>(m_offset) + lookahead;
-        if (position >= m_source.size())
+        while (m_pos < m_source.size())
         {
-            return 0;
-        }
-        return static_cast<unsigned char>(m_source[position]);
-    }
-
-    void Lexer::report_invalid_utf8(std::uint32_t start, std::uint32_t length)
-    {
-        (void)m_DE.emit(DiagID::err_invalid_utf8, span(start, start + length));
-    }
-
-    void Lexer::report_digit_separator(std::uint32_t position)
-    {
-        if (m_config.checkDigitSeparators)
-        {
-            (void)m_DE.emit(DiagID::warn_digit_separator, span(position, position + 1));
-        }
-    }
-
-    void Lexer::skip_trivia()
-    {
-        for (;;)
-        {
-            bool progressed = false;
-
-            if (m_config.enableWhitespace)
+            const unsigned char c =
+                static_cast<unsigned char>(m_source[m_pos]);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' ||
+                c == '\v')
             {
-                while (m_offset < m_limit)
-                {
-                    const char c = m_source[m_offset];
-                    if (static_cast<unsigned char>(c) < 0x80)
-                    {
-                        if (!is_ascii_space(c))
-                        {
-                            break;
-                        }
-                        if (c == '\n' || c == '\r')
-                        {
-                            m_at_line_start = true;
-                        }
-                        ++m_offset;
-                        progressed = true;
-                        continue;
-                    }
-
-                    const auto decoded = decode_utf8(m_source, m_offset);
-                    if (!decoded.valid || !is_unicode_space(decoded.code_point))
-                    {
-                        break;
-                    }
-                    if (decoded.code_point == 0x2028 || decoded.code_point == 0x2029)
-                    {
-                        m_at_line_start = true;
-                    }
-                    m_offset += decoded.length;
-                    progressed = true;
-                }
-            }
-
-            if (m_config.enableComments && m_offset + 1 < m_limit &&
-                m_source[m_offset] == '/')
-            {
-                const char next = m_source[m_offset + 1];
-                if (next == '/')
-                {
-                    m_offset += 2;
-                    while (m_offset < m_limit && m_source[m_offset] != '\n' &&
-                           m_source[m_offset] != '\r')
-                    {
-                        ++m_offset;
-                    }
-                    progressed = true;
-                    continue;
-                }
-                if (next == '*')
-                {
-                    (void)skip_block_comment();
-                    progressed = true;
-                    continue;
-                }
-            }
-
-            if (!progressed)
-            {
-                return;
-            }
-        }
-    }
-
-    bool Lexer::skip_block_comment()
-    {
-        const std::uint32_t start = m_offset;
-        m_offset += 2;
-        std::size_t depth = 1;
-        bool multiline = false;
-
-        while (m_offset < m_limit)
-        {
-            if (m_offset + 1 < m_limit && m_source[m_offset] == '/' &&
-                m_source[m_offset + 1] == '*')
-            {
-                ++depth;
-                m_offset += 2;
+                ++m_pos;
                 continue;
             }
-            if (m_offset + 1 < m_limit && m_source[m_offset] == '*' &&
-                m_source[m_offset + 1] == '/')
+            if (c >= 0x80)
             {
-                --depth;
-                m_offset += 2;
-                if (depth == 0)
+                const Utf8 decoded = decodeUtf8(m_source, m_pos);
+                if (decoded.valid && isUnicodeSpace(decoded.code_point))
                 {
-                    if (multiline && m_config.warnOnMultilineComments)
-                    {
-                        (void)m_DE.emit(DiagID::warn_multiline_comment,
-                                        span(start, m_offset));
-                    }
+                    m_pos += decoded.length;
+                    continue;
+                }
+            }
+
+            if (!m_config.enableComments || c != '/' ||
+                m_pos + 1 >= m_source.size())
+            {
+                return false;
+            }
+
+            const std::size_t start = m_pos;
+            if (m_source[m_pos + 1] == '/')
+            {
+                const bool is_doc = m_pos + 2 < m_source.size() &&
+                                    (m_source[m_pos + 2] == '/' ||
+                                     m_source[m_pos + 2] == '!');
+                m_pos += 2;
+                while (m_pos < m_source.size() && m_source[m_pos] != '\n' &&
+                       m_source[m_pos] != '\r')
+                {
+                    ++m_pos;
+                }
+                if (is_doc)
+                {
+                    documentation = makeToken(Token::Tag::T_DOC_COMMENT, start);
                     return true;
                 }
                 continue;
             }
-            if (m_source[m_offset] == '\n' || m_source[m_offset] == '\r')
+
+            if (m_source[m_pos + 1] != '*')
             {
-                multiline = true;
-                m_at_line_start = true;
-            }
-            ++m_offset;
-        }
-
-        (void)m_DE.error("unterminated block comment")
-            .primary(span(start, static_cast<std::uint32_t>(m_source.size())));
-        return false;
-    }
-
-    Token Lexer::scan_token()
-    {
-        for (;;)
-        {
-            skip_trivia();
-
-            if (m_offset >= m_limit)
-            {
-                Token eof{};
-                eof.tag = Token::Tag::T_EOF;
-                eof.loc.start = m_offset;
-                eof.loc.end = m_offset;
-                m_tokenFlag = 0;
-                m_tokenValue = 0;
-                return eof;
+                return false;
             }
 
-            const std::uint32_t start = m_offset;
-            const std::uint8_t flag =
-                m_at_line_start ? static_cast<std::uint8_t>(TOKEN_AT_LINE_START) : 0;
-            const char c = m_source[m_offset];
-
-            if (static_cast<unsigned char>(c) >= 0x80)
+            const bool is_doc = m_pos + 2 < m_source.size() &&
+                                (m_source[m_pos + 2] == '*' ||
+                                 m_source[m_pos + 2] == '!');
+            m_pos += 2;
+            std::size_t depth = 1;
+            while (m_pos < m_source.size() && depth != 0)
             {
-                const auto decoded = decode_utf8(m_source, m_offset);
-                if (!decoded.valid)
+                if (m_pos + 1 < m_source.size() &&
+                    m_source[m_pos] == '/' && m_source[m_pos + 1] == '*')
                 {
-                    report_invalid_utf8(m_offset, decoded.length);
-                    ++m_offset;
-                    continue;
+                    ++depth;
+                    m_pos += 2;
                 }
-                if (is_unicode_space(decoded.code_point))
+                else if (m_pos + 1 < m_source.size() &&
+                         m_source[m_pos] == '*' && m_source[m_pos + 1] == '/')
                 {
-                    // Whitespace skipping is disabled, or this is a separator
-                    // that is not enabled by the configuration.
-                    m_offset += decoded.length;
-                    continue;
-                }
-            }
-
-            m_tokenFlag = flag;
-            m_tokenValue = 0;
-            Token token{};
-            if (is_identifier_start(m_source, m_offset))
-            {
-                token = scan_identifier(start, flag);
-            }
-            else if (is_ascii_digit(c))
-            {
-                token = scan_number(start, flag);
-            }
-            else if (c == '.' && is_ascii_digit(static_cast<char>(peek_byte(1))))
-            {
-                token = scan_number(start, flag);
-            }
-            else if (c == '"')
-            {
-                token = scan_string(start, flag);
-            }
-            else if (c == '\'')
-            {
-                token = scan_char(start, flag);
-            }
-            else
-            {
-                token = scan_operator(start, flag);
-            }
-
-            if (token.tag == Token::Tag::T_EOF)
-            {
-                // `scan_operator` uses T_EOF as its "invalid byte skipped"
-                // sentinel. A real EOF is returned above.
-                if (m_offset > start)
-                {
-                    m_at_line_start = false;
-                }
-                continue;
-            }
-
-            m_at_line_start = false;
-            return token;
-        }
-    }
-
-    Token Lexer::scan_identifier(std::uint32_t start, std::uint8_t flag)
-    {
-        while (m_offset < m_limit)
-        {
-            const char c = m_source[m_offset];
-            if (static_cast<unsigned char>(c) < 0x80)
-            {
-                if (!is_ascii_alnum(c))
-                {
-                    break;
-                }
-                ++m_offset;
-                continue;
-            }
-
-            const auto decoded = decode_utf8(m_source, m_offset);
-            if (!decoded.valid || is_unicode_space(decoded.code_point))
-            {
-                break;
-            }
-            m_offset += decoded.length;
-        }
-
-        const std::string_view text = std::string_view(m_source).substr(
-            start, static_cast<std::size_t>(m_offset) - start);
-        const std::uint32_t interned = m_interner.intern(text);
-
-        Token token{};
-        token.tag = keyword_tag(text);
-        token.loc.start = start;
-        token.loc.end = m_offset;
-        m_tokenFlag = flag;
-        m_tokenValue = interned;
-        return token;
-    }
-
-    Token Lexer::scan_operator(std::uint32_t start, std::uint8_t flag)
-    {
-        const auto byte = [this](std::size_t lookahead) -> char
-        {
-            return static_cast<char>(peek_byte(lookahead));
-        };
-        const auto make = [&](Token::Tag tag, std::uint32_t length)
-        {
-            Token token{};
-            token.tag = tag;
-            token.loc.start = start;
-            token.loc.end = start + length;
-            m_tokenFlag = flag;
-            m_tokenValue = 0;
-            m_offset = start + length;
-            return token;
-        };
-
-        const char c = m_source[m_offset];
-        switch (c)
-        {
-        case '(': return make(Token::Tag::T_LPAREN, 1);
-        case ')': return make(Token::Tag::T_RPAREN, 1);
-        case '[': return make(Token::Tag::T_LBRACKET, 1);
-        case ']': return make(Token::Tag::T_RBRACKET, 1);
-        case '{': return make(Token::Tag::T_LCURLY, 1);
-        case '}': return make(Token::Tag::T_RCURLY, 1);
-        case ',': return make(Token::Tag::T_COMMA, 1);
-        case ';': return make(Token::Tag::T_SEMI, 1);
-        case '?': return make(Token::Tag::T_QUESTION, 1);
-        case '~': return make(Token::Tag::T_BITNOT, 1);
-        case ':':
-            if (byte(1) == ':') return make(Token::Tag::T_COLONCOLON, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_COLONEQ, 2);
-            return make(Token::Tag::T_COLON, 1);
-        case '.':
-            if (byte(1) == '=' && byte(2) == '=')
-                return make(Token::Tag::T_DOTEQ, 3);
-            if (byte(1) == '=') return make(Token::Tag::T_DOTASSIGN, 2);
-            if (byte(1) == '!' && byte(2) == '=')
-                return make(Token::Tag::T_DOTNEQ, 3);
-            if (byte(1) == '.') return make(Token::Tag::T_DOTDOT, 2);
-            return make(Token::Tag::T_DOT, 1);
-        case '/':
-            if (byte(1) == '=') return make(Token::Tag::T_DIVEQ, 2);
-            return make(Token::Tag::T_DIV, 1);
-        case '+':
-            if (byte(1) == '+') return make(Token::Tag::T_INC, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_PLUSEQ, 2);
-            return make(Token::Tag::T_PLUS, 1);
-        case '-':
-            if (byte(1) == '>') return make(Token::Tag::T_ARROW, 2);
-            if (byte(1) == '-') return make(Token::Tag::T_DEC, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_MINUSEQ, 2);
-            return make(Token::Tag::T_MINUS, 1);
-        case '*':
-            if (byte(1) == '=') return make(Token::Tag::T_MULEQ, 2);
-            return make(Token::Tag::T_MUL, 1);
-        case '%':
-            if (byte(1) == '=') return make(Token::Tag::T_MODEQ, 2);
-            return make(Token::Tag::T_MOD, 1);
-        case '=':
-            if (byte(1) == '>') return make(Token::Tag::T_FATARROW, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_EQ, 2);
-            return make(Token::Tag::T_ASSIGN, 1);
-        case '!':
-            if (byte(1) == '=') return make(Token::Tag::T_NEQ, 2);
-            return make(Token::Tag::T_NOT, 1);
-        case '<':
-            if (byte(1) == '<' && byte(2) == '=')
-                return make(Token::Tag::T_SHLEQ, 3);
-            if (byte(1) == '<') return make(Token::Tag::T_SHL, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_LTEQ, 2);
-            return make(Token::Tag::T_LT, 1);
-        case '>':
-            if (byte(1) == '>' && byte(2) == '=')
-                return make(Token::Tag::T_SHREQ, 3);
-            if (byte(1) == '>') return make(Token::Tag::T_SHR, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_GTEQ, 2);
-            return make(Token::Tag::T_GT, 1);
-        case '&':
-            if (byte(1) == '&') return make(Token::Tag::T_ANDAND, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_ANDEQ, 2);
-            return make(Token::Tag::T_BITAND, 1);
-        case '|':
-            if (byte(1) == '|') return make(Token::Tag::T_OROR, 2);
-            if (byte(1) == '=') return make(Token::Tag::T_OREQ, 2);
-            return make(Token::Tag::T_BITOR, 1);
-        case '^':
-            if (byte(1) == '=') return make(Token::Tag::T_XOREQ, 2);
-            return make(Token::Tag::T_XOR, 1);
-        default:
-            break;
-        }
-
-        const std::string_view invalid(m_source.data() + start, 1);
-        (void)m_DE.emit(DiagID::err_invalid_char, span(start, start + 1), invalid);
-        ++m_offset;
-        return Token{};
-    }
-
-    Token Lexer::scan_number(std::uint32_t start, std::uint8_t flag)
-    {
-        bool is_float = false;
-        bool prefixed = false;
-        std::uint32_t digits_start = start;
-        int base = 10;
-
-        if (m_offset + 1 < m_limit && m_source[m_offset] == '0')
-        {
-            const char prefix = m_source[m_offset + 1];
-            if (prefix == 'x' || prefix == 'X')
-            {
-                base = 16;
-                prefixed = true;
-                m_offset += 2;
-                digits_start = m_offset;
-            }
-            else if (prefix == 'b' || prefix == 'B')
-            {
-                base = 2;
-                prefixed = true;
-                m_offset += 2;
-                digits_start = m_offset;
-            }
-            else if (prefix == 'o' || prefix == 'O')
-            {
-                base = 8;
-                prefixed = true;
-                m_offset += 2;
-                digits_start = m_offset;
-            }
-        }
-
-        const auto scan_digits = [&](int radix)
-        {
-            while (m_offset < m_limit)
-            {
-                const char c = m_source[m_offset];
-                const int value = digit_value(c);
-                if (value >= 0 && value < radix)
-                {
-                    ++m_offset;
-                    continue;
-                }
-                if (c != '_')
-                {
-                    break;
-                }
-
-                const bool before = m_offset > start &&
-                                    digit_value(m_source[m_offset - 1]) >= 0 &&
-                                    digit_value(m_source[m_offset - 1]) < radix;
-                const bool after = m_offset + 1 < m_limit &&
-                                   digit_value(m_source[m_offset + 1]) >= 0 &&
-                                   digit_value(m_source[m_offset + 1]) < radix;
-                if (!before || !after)
-                {
-                    report_digit_separator(m_offset);
-                }
-                ++m_offset;
-            }
-        };
-
-        if (prefixed)
-        {
-            scan_digits(base);
-        }
-        else if (m_source[m_offset] == '.')
-        {
-            is_float = true;
-            ++m_offset;
-            scan_digits(10);
-        }
-        else
-        {
-            scan_digits(10);
-            if (m_offset + 1 < m_limit && m_source[m_offset] == '.' &&
-                is_ascii_digit(m_source[m_offset + 1]))
-            {
-                is_float = true;
-                ++m_offset;
-                scan_digits(10);
-            }
-            if (m_offset < m_limit &&
-                (m_source[m_offset] == 'e' || m_source[m_offset] == 'E'))
-            {
-                std::size_t exponent = static_cast<std::size_t>(m_offset) + 1;
-                if (exponent < m_source.size() &&
-                    (m_source[exponent] == '+' || m_source[exponent] == '-'))
-                {
-                    ++exponent;
-                }
-                if (exponent < m_source.size() &&
-                    is_ascii_digit(m_source[exponent]))
-                {
-                    is_float = true;
-                    ++m_offset;
-                    if (m_source[m_offset] == '+' || m_source[m_offset] == '-')
-                    {
-                        ++m_offset;
-                    }
-                    scan_digits(10);
-                }
-            }
-        }
-
-        const std::uint32_t number_end = m_offset;
-        const std::uint32_t suffix_start = m_offset;
-
-        // Numeric suffixes are identifiers: `42u32`, `1.0f64`, `0xFF_usize`.
-        if (is_identifier_start(m_source, m_offset))
-        {
-            ++m_offset;
-            while (m_offset < m_limit)
-            {
-                if (is_identifier_continue(m_source, m_offset))
-                {
-                    const auto decoded = decode_utf8(m_source, m_offset);
-                    m_offset += static_cast<unsigned char>(m_source[m_offset]) < 0x80
-                                    ? 1
-                                    : decoded.length;
-                    continue;
-                }
-                break;
-            }
-        }
-
-        if (!is_float && !prefixed && suffix_start < m_offset &&
-            (m_source[suffix_start] == 'f' || m_source[suffix_start] == 'F'))
-        {
-            is_float = true;
-        }
-
-        Token token{};
-        token.tag = is_float ? Token::Tag::T_FLTLIT : Token::Tag::T_INTLIT;
-        token.loc.start = start;
-        token.loc.end = m_offset;
-        m_tokenFlag = flag;
-
-        if (is_float)
-        {
-            std::string text;
-            text.reserve(static_cast<std::size_t>(number_end) - start + 1);
-            if (m_source[start] == '.')
-            {
-                text.push_back('0');
-            }
-            for (std::uint32_t index = start; index < number_end; ++index)
-            {
-                if (m_source[index] != '_')
-                {
-                    text.push_back(m_source[index]);
-                }
-            }
-
-            double value = 0.0;
-            const char* const first = text.data();
-            const char* const last = first + text.size();
-            const auto result =
-                std::from_chars(first, last, value, std::chars_format::general);
-            if (result.ec == std::errc::result_out_of_range)
-            {
-                // `from_chars` leaves `value` untouched on a range error, so
-                // saturate explicitly: overflow becomes infinity, underflow 0.
-                const char* const exponent = std::find_if(
-                    first, last,
-                    [](char c) { return c == 'e' || c == 'E'; });
-                const bool underflow = exponent != last && exponent + 1 != last &&
-                                       exponent[1] == '-';
-                value = underflow ? 0.0 : std::numeric_limits<double>::infinity();
-            }
-            std::uint64_t bits = 0;
-            static_assert(sizeof(bits) == sizeof(value),
-                          "float payload must fit the token value column");
-            std::memcpy(&bits, &value, sizeof(bits));
-            m_tokenValue = bits;
-            return token;
-        }
-
-        std::uint64_t value = 0;
-        const std::uint32_t begin = prefixed ? digits_start : start;
-        for (std::uint32_t index = begin; index < number_end; ++index)
-        {
-            const char c = m_source[index];
-            if (c == '_')
-            {
-                continue;
-            }
-            const int digit = digit_value(c);
-            if (digit < 0 || digit >= base)
-            {
-                continue;
-            }
-            if (value > (UINT64_MAX - static_cast<std::uint64_t>(digit)) /
-                            static_cast<std::uint64_t>(base))
-            {
-                value = UINT64_MAX;
-                break;
-            }
-            value = value * static_cast<std::uint64_t>(base) +
-                    static_cast<std::uint64_t>(digit);
-        }
-        m_tokenValue = value;
-        return token;
-    }
-
-    std::uint32_t Lexer::decode_escape()
-    {
-        if (m_offset >= m_limit)
-        {
-            return '\\';
-        }
-
-        const std::uint32_t escape_start = m_offset - 1;
-        const char c = m_source[m_offset++];
-        switch (c)
-        {
-        case 'n': return '\n';
-        case 'r': return '\r';
-        case 't': return '\t';
-        case '0': return 0;
-        case 'a': return 7;
-        case 'b': return 8;
-        case 'f': return 12;
-        case 'v': return 11;
-        case '\\': return '\\';
-        case '\'': return '\'';
-        case '"': return '"';
-        case 'x':
-        {
-            std::uint32_t value = 0;
-            std::uint8_t count = 0;
-            while (count < 2 && m_offset < m_limit)
-            {
-                const int digit = digit_value(m_source[m_offset]);
-                if (digit < 0)
-                {
-                    break;
-                }
-                value = value * 16 + static_cast<std::uint32_t>(digit);
-                ++m_offset;
-                ++count;
-            }
-            if (count == 0)
-            {
-                (void)m_DE.emit(DiagID::warn_unknown_escape,
-                                span(escape_start, escape_start + 2), c);
-            }
-            return value;
-        }
-        case 'u':
-        {
-            if (m_offset < m_limit && m_source[m_offset] == '{')
-            {
-                ++m_offset;
-                std::uint32_t value = 0;
-                while (m_offset < m_limit && m_source[m_offset] != '}')
-                {
-                    const int digit = digit_value(m_source[m_offset]);
-                    if (digit < 0)
-                    {
-                        break;
-                    }
-                    value = value * 16 + static_cast<std::uint32_t>(digit);
-                    ++m_offset;
-                }
-                if (m_offset < m_limit && m_source[m_offset] == '}')
-                {
-                    ++m_offset;
-                }
-                return value;
-            }
-
-            std::uint32_t value = 0;
-            std::uint8_t count = 0;
-            while (count < 4 && m_offset < m_limit)
-            {
-                const int digit = digit_value(m_source[m_offset]);
-                if (digit < 0)
-                {
-                    break;
-                }
-                value = value * 16 + static_cast<std::uint32_t>(digit);
-                ++m_offset;
-                ++count;
-            }
-            if (count == 0)
-            {
-                (void)m_DE.emit(DiagID::warn_unknown_escape,
-                                span(escape_start, escape_start + 2), c);
-            }
-            return value;
-        }
-        case 'U':
-        {
-            std::uint32_t value = 0;
-            std::uint8_t count = 0;
-            while (count < 8 && m_offset < m_limit)
-            {
-                const int digit = digit_value(m_source[m_offset]);
-                if (digit < 0)
-                {
-                    break;
-                }
-                value = value * 16 + static_cast<std::uint32_t>(digit);
-                ++m_offset;
-                ++count;
-            }
-            if (count == 0)
-            {
-                (void)m_DE.emit(DiagID::warn_unknown_escape,
-                                span(escape_start, escape_start + 2), c);
-            }
-            return value;
-        }
-        default:
-            (void)m_DE.emit(DiagID::warn_unknown_escape,
-                            span(escape_start, escape_start + 2),
-                            std::string_view(m_source.data() + escape_start + 1, 1));
-            return static_cast<unsigned char>(c);
-        }
-    }
-
-    Token Lexer::scan_string(std::uint32_t start, std::uint8_t flag)
-    {
-        ++m_offset;
-        std::string decoded;
-        bool closed = false;
-
-        while (m_offset < m_limit)
-        {
-            const char c = m_source[m_offset];
-            if (c == '"')
-            {
-                ++m_offset;
-                closed = true;
-                break;
-            }
-            if (c == '\n' || c == '\r')
-            {
-                break;
-            }
-            if (c == '\\')
-            {
-                ++m_offset;
-                append_utf8(decoded, decode_escape());
-                continue;
-            }
-            if (static_cast<unsigned char>(c) >= 0x80)
-            {
-                const auto utf8 = decode_utf8(m_source, m_offset);
-                if (!utf8.valid)
-                {
-                    report_invalid_utf8(m_offset, utf8.length);
-                    ++m_offset;
-                    continue;
-                }
-                decoded.append(m_source, m_offset, utf8.length);
-                m_offset += utf8.length;
-                continue;
-            }
-            decoded.push_back(c);
-            ++m_offset;
-        }
-
-        if (!closed)
-        {
-            (void)m_DE.emit(DiagID::err_unterminated_string,
-                            span(start, m_offset));
-        }
-
-        Token token{};
-        token.tag = Token::Tag::T_STRLIT;
-        token.loc.start = start;
-        token.loc.end = m_offset;
-        m_tokenFlag = flag;
-        m_tokenValue = m_interner.intern(decoded);
-        return token;
-    }
-
-    Token Lexer::scan_char(std::uint32_t start, std::uint8_t flag)
-    {
-        ++m_offset;
-        std::uint32_t code_point = 0;
-        bool closed = false;
-
-        if (m_offset < m_limit && m_source[m_offset] != '\'' &&
-            m_source[m_offset] != '\n' && m_source[m_offset] != '\r')
-        {
-            const char c = m_source[m_offset];
-            if (c == '\\')
-            {
-                ++m_offset;
-                code_point = decode_escape();
-            }
-            else if (static_cast<unsigned char>(c) >= 0x80)
-            {
-                const auto utf8 = decode_utf8(m_source, m_offset);
-                if (utf8.valid)
-                {
-                    code_point = utf8.code_point;
-                    m_offset += utf8.length;
+                    --depth;
+                    m_pos += 2;
                 }
                 else
                 {
-                    report_invalid_utf8(m_offset, utf8.length);
-                    ++m_offset;
+                    ++m_pos;
                 }
             }
-            else
-            {
-                code_point = static_cast<unsigned char>(c);
-                ++m_offset;
-            }
 
-            if (m_offset < m_limit && m_source[m_offset] == '\'')
+            if (depth != 0)
             {
-                ++m_offset;
-                closed = true;
+                documentation = makeToken(Token::Tag::T_ERR_UNTERMINATED_COMMENT,
+                                          start);
+                return true;
             }
-            else if (m_offset < m_limit && m_source[m_offset] != '\n' &&
-                     m_source[m_offset] != '\r')
+            if (is_doc)
             {
-                const std::string_view invalid(m_source.data() + m_offset, 1);
-                (void)m_DE.emit(DiagID::err_invalid_char,
-                                span(m_offset, m_offset + 1), invalid);
-                while (m_offset < m_limit && m_source[m_offset] != '\'' &&
-                       m_source[m_offset] != '\n' && m_source[m_offset] != '\r')
-                {
-                    ++m_offset;
-                }
-                if (m_offset < m_limit && m_source[m_offset] == '\'')
-                {
-                    ++m_offset;
-                    closed = true;
-                }
+                documentation = makeToken(Token::Tag::T_DOC_COMMENT, start);
+                return true;
             }
         }
-        else if (m_offset < m_limit && m_source[m_offset] == '\'')
-        {
-            ++m_offset;
-            closed = true;
-        }
-
-        if (!closed)
-        {
-            (void)m_DE.emit(DiagID::err_unterminated_char, span(start, m_offset));
-        }
-
-        Token token{};
-        token.tag = Token::Tag::T_CHARLIT;
-        token.loc.start = start;
-        token.loc.end = m_offset;
-        m_tokenFlag = flag;
-        m_tokenValue = code_point;
-        return token;
+        return false;
     }
 
-    Lexer::IncrementalResult Lexer::update(std::string_view new_source,
-                                           TokenStream &stream)
+    Token Lexer::scanToken() noexcept
     {
-        IncrementalResult result;
-
-        if (stream.empty())
+        if (m_pos >= m_source.size())
         {
-            std::string updated(new_source);
-            result.changed = !m_source.empty() || !updated.empty();
-            result.full_relex = true;
-            m_source = std::move(updated);
-            lex(stream);
-            result.relexed_tokens = stream.size() > 0 ? stream.size() - 1 : 0;
-            result.relexed_bytes = m_source.size();
-            return result;
+            m_finished = true;
+            return makeToken(Token::Tag::T_EOF, m_source.size());
         }
 
-        if (std::string_view(m_source) == new_source)
+        const std::size_t start = m_pos;
+        const unsigned char c = static_cast<unsigned char>(m_source[m_pos]);
+        if (c == 0)
         {
-            const std::size_t content = stream.size() > 0 &&
-                                                stream.tag(stream.size() - 1) ==
-                                                    Token::Tag::T_EOF
-                                            ? stream.size() - 1
-                                            : stream.size();
-            result.changed = false;
-            result.prefix_tokens = content;
-            return result;
+            ++m_pos;
+            return makeToken(Token::Tag::T_ERR_NULL_CHAR, start);
+        }
+        if (isIdentifierStart(c))
+        {
+            if (c >= 0x80 && !decodeUtf8(m_source, m_pos).valid)
+            {
+                ++m_pos;
+                return makeToken(Token::Tag::T_ERR_INVALID_UTF8, start);
+            }
+            return scanIdentifier(start);
+        }
+        if (c >= '0' && c <= '9')
+        {
+            return scanNumber(start);
+        }
+        if (c == '"' || c == '\'')
+        {
+            return scanString(static_cast<char>(c), start);
+        }
+        if (c == '.' && m_pos + 1 < m_source.size() &&
+            m_source[m_pos + 1] >= '0' && m_source[m_pos + 1] <= '9')
+        {
+            return scanNumber(start);
         }
 
-        // Copy eagerly: `new_source` may alias `m_source`.
-        std::string updated(new_source);
-        const std::size_t old_size = m_source.size();
-        const std::size_t new_size = updated.size();
+        const auto match = [this](char first, char second) noexcept
+        {
+            return m_pos + 1 < m_source.size() && m_source[m_pos] == first &&
+                   m_source[m_pos + 1] == second;
+        };
+        const auto take = [this, start](Token::Tag tag,
+                                        std::size_t length) noexcept
+        {
+            m_pos += length;
+            return makeToken(tag, start);
+        };
 
-        std::size_t prefix = 0;
-        const std::size_t common = std::min(old_size, new_size);
-        while (prefix < common && m_source[prefix] == updated[prefix])
+        if (match(':', ':'))
+            return take(Token::Tag::T_COLONCOLON, 2);
+        if (match(':', '='))
+            return take(Token::Tag::T_COLONEQ, 2);
+        if (match('.', '.'))
+            return take(Token::Tag::T_DOTDOT, 2);
+        if (match('.', '=') && m_pos + 2 < m_source.size() &&
+            m_source[m_pos + 2] == '=')
+            return take(Token::Tag::T_DOTEQ, 3);
+        if (match('.', '!') && m_pos + 2 < m_source.size() &&
+            m_source[m_pos + 2] == '=')
+            return take(Token::Tag::T_DOTNEQ, 3);
+        if (match('.', '='))
+            return take(Token::Tag::T_DOTASSIGN, 2);
+        if (match('+', '+'))
+            return take(Token::Tag::T_INC, 2);
+        if (match('-', '-'))
+            return take(Token::Tag::T_DEC, 2);
+        if (match('-', '>'))
+            return take(Token::Tag::T_ARROW, 2);
+        if (match('=', '='))
+            return take(Token::Tag::T_EQ, 2);
+        if (match('=', '>'))
+            return take(Token::Tag::T_FATARROW, 2);
+        if (match('!', '='))
+            return take(Token::Tag::T_NEQ, 2);
+        if (match('<', '='))
+            return take(Token::Tag::T_LTEQ, 2);
+        if (match('>', '='))
+            return take(Token::Tag::T_GTEQ, 2);
+        if (match('<', '<'))
         {
-            ++prefix;
+            if (m_pos + 2 < m_source.size() && m_source[m_pos + 2] == '=')
+                return take(Token::Tag::T_SHLEQ, 3);
+            return take(Token::Tag::T_SHL, 2);
         }
-        while (prefix > 0 && prefix < m_source.size() &&
-               (static_cast<unsigned char>(m_source[prefix]) & 0xC0) == 0x80)
+        if (match('>', '>'))
         {
-            --prefix;
+            if (m_pos + 2 < m_source.size() && m_source[m_pos + 2] == '=')
+                return take(Token::Tag::T_SHREQ, 3);
+            return take(Token::Tag::T_SHR, 2);
+        }
+        if (match('&', '&'))
+            return take(Token::Tag::T_ANDAND, 2);
+        if (match('|', '|'))
+            return take(Token::Tag::T_OROR, 2);
+
+        if (m_pos + 1 < m_source.size() && m_source[m_pos + 1] == '=')
+        {
+            switch (c)
+            {
+            case '+':
+                return take(Token::Tag::T_PLUSEQ, 2);
+            case '-':
+                return take(Token::Tag::T_MINUSEQ, 2);
+            case '*':
+                return take(Token::Tag::T_MULEQ, 2);
+            case '/':
+                return take(Token::Tag::T_DIVEQ, 2);
+            case '%':
+                return take(Token::Tag::T_MODEQ, 2);
+            case '&':
+                return take(Token::Tag::T_ANDEQ, 2);
+            case '|':
+                return take(Token::Tag::T_OREQ, 2);
+            case '^':
+                return take(Token::Tag::T_XOREQ, 2);
+            default:
+                break;
+            }
         }
 
-        std::size_t suffix = 0;
-        while (suffix < common - prefix &&
-               m_source[old_size - 1 - suffix] == updated[new_size - 1 - suffix])
+        ++m_pos;
+        switch (c)
         {
-            ++suffix;
+        case '(':
+            return makeToken(Token::Tag::T_LPAREN, start);
+        case ')':
+            return makeToken(Token::Tag::T_RPAREN, start);
+        case '[':
+            return makeToken(Token::Tag::T_LBRACKET, start);
+        case ']':
+            return makeToken(Token::Tag::T_RBRACKET, start);
+        case '{':
+            return makeToken(Token::Tag::T_LCURLY, start);
+        case '}':
+            return makeToken(Token::Tag::T_RCURLY, start);
+        case ',':
+            return makeToken(Token::Tag::T_COMMA, start);
+        case ';':
+            return makeToken(Token::Tag::T_SEMI, start);
+        case ':':
+            return makeToken(Token::Tag::T_COLON, start);
+        case '?':
+            return makeToken(Token::Tag::T_QUESTION, start);
+        case '.':
+            return makeToken(Token::Tag::T_DOT, start);
+        case '+':
+            return makeToken(Token::Tag::T_PLUS, start);
+        case '-':
+            return makeToken(Token::Tag::T_MINUS, start);
+        case '*':
+            return makeToken(Token::Tag::T_MUL, start);
+        case '/':
+            return makeToken(Token::Tag::T_DIV, start);
+        case '%':
+            return makeToken(Token::Tag::T_MOD, start);
+        case '=':
+            return makeToken(Token::Tag::T_ASSIGN, start);
+        case '!':
+            return makeToken(Token::Tag::T_NOT, start);
+        case '~':
+            return makeToken(Token::Tag::T_BITNOT, start);
+        case '&':
+            return makeToken(Token::Tag::T_BITAND, start);
+        case '|':
+            return makeToken(Token::Tag::T_BITOR, start);
+        case '^':
+            return makeToken(Token::Tag::T_XOR, start);
+        case '<':
+            return makeToken(Token::Tag::T_LT, start);
+        case '>':
+            return makeToken(Token::Tag::T_GT, start);
+        default:
+            return makeToken(Token::Tag::T_ERR_UNKNOWN_CHAR, start);
         }
-        // Keep the suffix start on a UTF-8 code point boundary.
-        while (suffix > 0 &&
-               (static_cast<unsigned char>(m_source[old_size - suffix]) & 0xC0) == 0x80)
-        {
-            --suffix;
-        }
+    }
 
-        const std::size_t content_count =
-            stream.size() > 0 &&
-                    stream.tag(stream.size() - 1) == Token::Tag::T_EOF
-                ? stream.size() - 1
-                : stream.size();
-
-        if (content_count == 0)
+    Token Lexer::scanIdentifier(std::size_t start) noexcept
+    {
+        const Utf8 first = decodeUtf8(m_source, m_pos);
+        m_pos += first.length;
+        while (m_pos < m_source.size())
         {
-            result.changed = true;
-            result.full_relex = true;
-            m_source = std::move(updated);
-            lex(stream);
-            result.relexed_tokens = stream.size() > 0 ? stream.size() - 1 : 0;
-            result.relexed_bytes = m_source.size();
-            return result;
-        }
-
-        const auto &starts = stream.pool().starts();
-        auto first_after_prefix = std::lower_bound(
-            starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(content_count),
-            static_cast<std::uint32_t>(prefix));
-        std::size_t relex_index =
-            static_cast<std::size_t>(first_after_prefix - starts.begin());
-        if (relex_index >= content_count)
-        {
-            relex_index = content_count - 1;
-        }
-        if (relex_index > 0)
-        {
-            --relex_index;
-        }
-        if (relex_index > 0)
-        {
-            --relex_index;
-        }
-
-        const std::uint32_t new_start =
-            stream.start(relex_index) <= prefix ? stream.start(relex_index) : 0;
-        if (new_start == 0)
-        {
-            relex_index = 0;
-        }
-        const std::uint32_t desired_fence =
-            static_cast<std::uint32_t>(new_size - suffix);
-
-        m_source = std::move(updated);
-        m_limit = static_cast<std::uint32_t>(new_size);
-        m_offset = new_start;
-        // `new_start` always lies inside the unchanged prefix, so the old
-        // token's line-start flag is exactly the scanner state a full re-lex
-        // would have at this position.
-        m_at_line_start =
-            new_start == 0 ||
-            (stream.flag(relex_index) & TOKEN_AT_LINE_START) != 0;
-
-        m_scratch.clear();
-        std::uint32_t fence_offset = static_cast<std::uint32_t>(new_size);
-        std::size_t old_fence = content_count;
-        std::uint8_t fence_flag = 0;
-        bool full_tail = false;
-
-        for (;;)
-        {
-            const Token token = scan_token();
-            if (token.tag == Token::Tag::T_EOF)
+            const unsigned char next =
+                static_cast<unsigned char>(m_source[m_pos]);
+            if (next < 0x80)
+            {
+                if (!isIdentifierContinue(next))
+                {
+                    break;
+                }
+                ++m_pos;
+                continue;
+            }
+            const Utf8 decoded = decodeUtf8(m_source, m_pos);
+            if (!decoded.valid || isUnicodeSpace(decoded.code_point))
             {
                 break;
             }
+            m_pos += decoded.length;
+        }
+        const std::string_view text = m_source.substr(start, m_pos - start);
+        return makeToken(keyword(text), start);
+    }
 
-            const bool candidate =
-                !full_tail &&
-                token.loc.start >= desired_fence &&
-                (m_tokenFlag & TOKEN_AT_LINE_START) != 0;
-            if (candidate)
+    Token Lexer::scanNumber(std::size_t start) noexcept
+    {
+        unsigned base = 10;
+        bool is_float = m_source[m_pos] == '.';
+        if (is_float)
+        {
+            ++m_pos;
+        }
+        else if (m_pos + 1 < m_source.size() && m_source[m_pos] == '0')
+        {
+            const char prefix = m_source[m_pos + 1];
+            if (prefix == 'x' || prefix == 'X')
+                base = 16;
+            else if (prefix == 'b' || prefix == 'B')
+                base = 2;
+            else if (prefix == 'o' || prefix == 'O')
+                base = 8;
+            if (base != 10)
+                m_pos += 2;
+        }
+
+        const std::size_t digit_start = m_pos;
+        while (m_pos < m_source.size() &&
+               (isDigit(m_source[m_pos], base) || m_source[m_pos] == '_'))
+            ++m_pos;
+        if (m_pos == digit_start)
+            return makeToken(Token::Tag::T_ERR_EMPTY_NUMERIC_DIGITS, start);
+        if (base != 10 && m_pos < m_source.size() &&
+            m_source[m_pos] >= '0' && m_source[m_pos] <= '9')
+        {
+            while (m_pos < m_source.size() &&
+                   m_source[m_pos] >= '0' && m_source[m_pos] <= '9')
+                ++m_pos;
+            return makeToken(Token::Tag::T_ERR_INVALID_DIGIT_FOR_BASE, start);
+        }
+
+        if (!is_float && base == 10 && m_pos + 1 < m_source.size() &&
+            m_source[m_pos] == '.' && m_source[m_pos + 1] != '.')
+        {
+            is_float = true;
+            ++m_pos;
+            while (m_pos < m_source.size() &&
+                   (isDigit(m_source[m_pos]) || m_source[m_pos] == '_'))
+                ++m_pos;
+        }
+        if (base == 10 && m_pos < m_source.size() &&
+            (m_source[m_pos] == 'e' || m_source[m_pos] == 'E'))
+        {
+            is_float = true;
+            ++m_pos;
+            if (m_pos < m_source.size() &&
+                (m_source[m_pos] == '+' || m_source[m_pos] == '-'))
+                ++m_pos;
+            const std::size_t exponent_start = m_pos;
+            while (m_pos < m_source.size() &&
+                   (isDigit(m_source[m_pos]) || m_source[m_pos] == '_'))
+                ++m_pos;
+            if (m_pos == exponent_start)
+                return makeToken(Token::Tag::T_ERR_EMPTY_EXPONENT, start);
+        }
+        if (m_pos < m_source.size() &&
+            isIdentifierStart(static_cast<unsigned char>(m_source[m_pos])))
+        {
+            const std::size_t suffix_start = m_pos;
+            while (m_pos < m_source.size() &&
+                   isIdentifierContinue(static_cast<unsigned char>(
+                       m_source[m_pos])))
+                ++m_pos;
+            const std::string_view suffix =
+                m_source.substr(suffix_start, m_pos - suffix_start);
+            const bool float_suffix =
+                suffix == "f" || suffix == "f32" || suffix == "f64";
+            const bool integer_suffix =
+                !suffix.empty() &&
+                (suffix.front() == 'u' || suffix.front() == 'U' ||
+                 suffix.front() == 'i' || suffix.front() == 'I' ||
+                 suffix.front() == 'l' || suffix.front() == 'L');
+            if (!float_suffix && !integer_suffix)
+                return makeToken(Token::Tag::T_ERR_INVALID_NUMERIC_SUFFIX,
+                                 start);
+            is_float = is_float || float_suffix;
+        }
+        return makeToken(is_float ? Token::Tag::T_FLTLIT : Token::Tag::T_INTLIT,
+                         start);
+    }
+
+    Token Lexer::scanString(char quote, std::size_t start) noexcept
+    {
+        ++m_pos;
+        bool invalid_escape = false;
+        std::size_t character_count = 0;
+        while (m_pos < m_source.size())
+        {
+            const char c = m_source[m_pos++];
+            if (c == quote)
             {
-                const std::int64_t delta = static_cast<std::int64_t>(new_size) -
-                                           static_cast<std::int64_t>(old_size);
-                const std::int64_t old_start =
-                    static_cast<std::int64_t>(token.loc.start) - delta;
-                const std::int64_t old_end =
-                    static_cast<std::int64_t>(token.loc.end) - delta;
-                auto old_it = std::lower_bound(
-                    starts.begin(),
-                    starts.begin() + static_cast<std::ptrdiff_t>(content_count),
-                    static_cast<std::uint32_t>(old_start));
-                const std::size_t old_index =
-                    static_cast<std::size_t>(old_it - starts.begin());
-                if (old_start >= 0 && old_end >= 0 && old_index < content_count &&
-                    stream.start(old_index) == static_cast<std::uint32_t>(old_start) &&
-                    stream.end(old_index) == static_cast<std::uint32_t>(old_end) &&
-                    stream.tag(old_index) == token.tag)
-                {
-                    fence_offset = static_cast<std::uint32_t>(token.loc.start);
-                    old_fence = old_index;
-                    // The flag was computed by the live scan over the new
-                    // source, so it is valid even if the edit changed the
-                    // trivia before this token.
-                    fence_flag = m_tokenFlag;
+                if (invalid_escape)
+                    return makeToken(Token::Tag::T_ERR_INVALID_ESCAPE_SEQUENCE,
+                                     start);
+                if (quote == '\'' && character_count == 0)
+                    return makeToken(Token::Tag::T_ERR_EMPTY_CHAR_LITERAL, start);
+                if (quote == '\'' && character_count > 1)
+                    return makeToken(Token::Tag::T_ERR_MULTI_CHAR_IN_CHAR_LITERAL,
+                                     start);
+                return makeToken(quote == '"' ? Token::Tag::T_STRLIT
+                                              : Token::Tag::T_CHARLIT,
+                                 start);
+            }
+            if (c == '\n' || c == '\r')
+            {
+                return makeToken(quote == '"' ? Token::Tag::T_ERR_UNTERMINATED_STRING
+                                              : Token::Tag::T_ERR_UNTERMINATED_CHAR,
+                                 start);
+            }
+            if (static_cast<unsigned char>(c) < 0x20)
+            {
+                return makeToken(Token::Tag::T_ERR_UNESCAPED_CONTROL_CHAR,
+                                 start);
+            }
+            if (c == '\\')
+            {
+                if (m_pos >= m_source.size())
                     break;
+                const char escape = m_source[m_pos++];
+                if (quote == '\'' || (quote == '"' && escape != '\0'))
+                    ++character_count;
+                if (escape == 'x')
+                {
+                    for (int digit = 0; digit < 2; ++digit)
+                    {
+                        if (m_pos >= m_source.size() ||
+                            !isHexDigit(m_source[m_pos]))
+                        {
+                            invalid_escape = true;
+                            break;
+                        }
+                        ++m_pos;
+                    }
                 }
-                // The old stream cannot be resynchronized at this fence
-                // (typically a comment or literal changed across the change
-                // point). Re-lex the remaining tail from the safe prefix.
-                full_tail = true;
+                else if (escape == 'u' || escape == 'U')
+                {
+                    if (escape == 'u' && m_pos < m_source.size() &&
+                        m_source[m_pos] == '{')
+                    {
+                        ++m_pos;
+                        std::size_t digits = 0;
+                        while (m_pos < m_source.size() &&
+                               isHexDigit(m_source[m_pos]))
+                        {
+                            ++digits;
+                            ++m_pos;
+                        }
+                        if (digits == 0 || m_pos >= m_source.size() ||
+                            m_source[m_pos] != '}')
+                            invalid_escape = true;
+                        else
+                            ++m_pos;
+                    }
+                    else
+                    {
+                        const std::size_t required_digits =
+                            escape == 'u' ? 4 : 8;
+                        for (std::size_t digit = 0;
+                             digit < required_digits; ++digit)
+                        {
+                            if (m_pos >= m_source.size() ||
+                                !isHexDigit(m_source[m_pos]))
+                            {
+                                invalid_escape = true;
+                                break;
+                            }
+                            ++m_pos;
+                        }
+                    }
+                }
+                else if (escape != '\\' && escape != '\'' && escape != '"' &&
+                         escape != 'n' && escape != 'r' && escape != 't' &&
+                         escape != '0')
+                {
+                    invalid_escape = true;
+                }
             }
-
-            (void)m_scratch.allocate(token.tag,
-                                     static_cast<std::uint32_t>(token.loc.start),
-                                     static_cast<std::uint32_t>(token.loc.end),
-                                     m_tokenFlag, m_tokenValue);
-        }
-
-        if (full_tail)
-        {
-            old_fence = content_count;
-            fence_offset = static_cast<std::uint32_t>(new_size);
-        }
-
-        m_suffix.clear();
-        if (old_fence < content_count)
-        {
-            m_suffix.reserve(content_count - old_fence);
-            for (std::size_t index = old_fence; index < content_count; ++index)
+            else if (quote == '\'' &&
+                     (static_cast<unsigned char>(c) & 0xC0) != 0x80)
             {
-                m_suffix.emplace_back(stream.token(index), stream.flag(index),
-                                      stream.value(index));
+                ++character_count;
             }
         }
-
-        stream.truncate(relex_index);
-        stream.set_file_id(m_fileId);
-        stream.set_interner(&m_interner);
-        stream.set_source(m_source);
-        stream.append(m_scratch, 0, m_scratch.size());
-
-        const std::int64_t delta = static_cast<std::int64_t>(new_size) -
-                                   static_cast<std::int64_t>(old_size);
-        bool first_suffix = true;
-        for (SuffixToken &suffix : m_suffix)
-        {
-            Token token = suffix.token;
-            const std::int64_t shifted_start =
-                static_cast<std::int64_t>(token.loc.start) + delta;
-            const std::int64_t shifted_end =
-                static_cast<std::int64_t>(token.loc.end) + delta;
-            if (shifted_start >= 0 &&
-                shifted_start <= static_cast<std::int64_t>(new_size))
-            {
-                token.loc.start = static_cast<std::size_t>(shifted_start);
-            }
-            if (shifted_end >= 0 &&
-                shifted_end <= static_cast<std::int64_t>(new_size))
-            {
-                token.loc.end = static_cast<std::size_t>(shifted_end);
-            }
-            if (first_suffix)
-            {
-                suffix.flag = fence_flag;
-                first_suffix = false;
-            }
-            stream.push(token, suffix.flag, suffix.value);
-        }
-
-        Token eof{};
-        eof.tag = Token::Tag::T_EOF;
-        eof.loc.start = new_size;
-        eof.loc.end = new_size;
-        stream.push(eof, 0, 0);
-        (void)stream.reset(0);
-
-        m_offset = m_limit;
-
-        result.changed = true;
-        result.prefix_tokens = relex_index;
-        result.suffix_tokens = m_suffix.size();
-        result.relexed_tokens = m_scratch.size();
-        result.relexed_bytes = fence_offset > new_start ? fence_offset - new_start : 0;
-        return result;
+        return makeToken(quote == '"' ? Token::Tag::T_ERR_UNTERMINATED_STRING
+                                      : Token::Tag::T_ERR_UNTERMINATED_CHAR,
+                         start);
     }
 
 } // namespace cora::lexer

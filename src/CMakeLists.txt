@@ -27,10 +27,10 @@ else()
 endif()
 
 set(CORA_LEXER_SOURCES
-    Cora/Lexer/Interner.cpp
     Cora/Lexer/Lexer.cpp
     Cora/Lexer/Token.cpp
-    Cora/Lexer/TokenStream.cpp
+    Cora/Lexer/TokenList.cpp
+    Cora/Lexer/Config.cpp
 )
 
 add_library(CoraLexer STATIC ${CORA_LEXER_SOURCES})
@@ -57,7 +57,10 @@ endif()
 # ---------------------------------------------------------------------------
 set(CORA_PARSER_SOURCES
     Cora/AST/AST.cpp
+    Cora/AST/Node.cpp
+    Cora/AST/NodeList.cpp
     Cora/Parser/Parser.cpp
+    Cora/Parser/Config.cpp
 )
 
 add_library(CoraParser STATIC ${CORA_PARSER_SOURCES})

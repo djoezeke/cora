@@ -9,7 +9,8 @@
     F(T_INTLIT, "int literal")    \
     F(T_FLTLIT, "float literal")  \
     F(T_STRLIT, "string literal") \
-    F(T_CHARLIT, "char literal")
+    F(T_CHARLIT, "char literal")  \
+    F(T_DOC_COMMENT, "documentation comment")
 
 #define TOKENS_PUNCT      \
     F(T_LPAREN, "(")      \
@@ -91,6 +92,89 @@
     F(T_NULLLIT, "null")      \
     F(T_TBOOL, "bool")
 
+#define ERROR_TOKENS                                                          \
+    /* General/Character-level errors  */                                     \
+    F(T_ERR_UNKNOWN_CHAR, "unknown character")                                \
+    F(T_ERR_INVALID_UTF8, "invalid UTF-8 encoding")                           \
+    F(T_ERR_NULL_CHAR, "null character in source")                            \
+    F(T_ERR_UNICODE_HOMOGLYPH, "unicode homoglyph in identifier")             \
+    F(T_ERR_BIDI_CONTROL_CHAR, "bidirectional control character")             \
+    /* Comment errors */                                                      \
+    F(T_ERR_UNTERMINATED_COMMENT, "unterminated comment")                     \
+    /* Identifier & prefix errors */                                          \
+    F(T_ERR_INVALID_IDENTIFIER, "invalid identifier")                         \
+    F(T_ERR_UNKNOWN_LITERAL_PREFIX, "unknown literal prefix")                 \
+    F(T_ERR_UNKNOWN_LIFETIME_PREFIX, "unknown lifetime prefix")               \
+    F(T_ERR_INVALID_RAW_STRING_PREFIX, "invalid raw string prefix")           \
+    /* String & character literal errors */                                   \
+    F(T_ERR_UNTERMINATED_STRING, "unterminated string literal")               \
+    F(T_ERR_UNTERMINATED_CHAR, "unterminated char literal")                   \
+    F(T_ERR_EMPTY_CHAR_LITERAL, "empty char literal")                         \
+    F(T_ERR_MULTI_CHAR_IN_CHAR_LITERAL, "multi-character char literal")       \
+    F(T_ERR_INVALID_ESCAPE_SEQUENCE, "invalid escape sequence")               \
+    F(T_ERR_INVALID_UNICODE_ESCAPE, "invalid unicode escape")                 \
+    F(T_ERR_INVALID_HEX_ESCAPE, "invalid hex escape")                         \
+    F(T_ERR_UNESCAPED_CONTROL_CHAR, "unescaped control character in string")  \
+    /* Numeric literal errors */                                              \
+    F(T_ERR_EMPTY_NUMERIC_DIGITS, "empty numeric digits")                     \
+    F(T_ERR_INVALID_DIGIT_FOR_BASE, "invalid digit for base")                 \
+    F(T_ERR_EMPTY_EXPONENT, "empty exponent")                                 \
+    F(T_ERR_HEX_FLOAT_MISSING_EXPONENT, "hex float missing exponent")         \
+    F(T_ERR_INVALID_NUMERIC_SUFFIX, "invalid numeric suffix")                 \
+    F(T_ERR_NUMERIC_OVERFLOW, "numeric overflow")                             \
+    /* Preprocessor / directive errors */                                     \
+    F(T_ERR_UNTERMINATED_HEADER_NAME, "unterminated header name")             \
+    F(T_ERR_INVALID_PREPROCESSOR_DIRECTIVE, "invalid preprocessor directive") \
+    F(T_ERR_TRAILING_TOKENS_IN_DIRECTIVE, "trailing tokens in directive")     \
+    F(T_ERR_STRAY_BACKSLASH_NEWLINE, "stray backslash-newline")               \
+    /* Other errors */                                                        \
+    F(T_ERR_UNKNOWN, "unknown error")
+
+enum class LexerError
+{
+    None = 0,
+
+    // General / Character-level
+    UnknownCharacter,         // Unrecognized byte or symbol (Rust: Unknown, Zig: .invalid)
+    InvalidUtf8Encoding,      // Malformed UTF-8 sequence (Clang/GCC)
+    NullCharacterInSource,    // Embedded NUL byte (Clang/GCC/Zig)
+    UnicodeHomoglyph,         // Confusable UTF-8 character in identifier (Clang)
+    BidirectionalControlChar, // Unpaired/dangerous BiDi Unicode override (GCC/Clang/Rust)
+
+    // Comments
+    UnterminatedBlockComment, // Missing '*/' before EOF (Rust: BlockComment { terminated: false }, Clang/GCC)
+
+    // Identifiers & Prefixes
+    InvalidIdentifier,      // Invalid char/emoji in ident (Rust: InvalidIdent, Clang/GCC)
+    UnknownLiteralPrefix,   // e.g., `foo"bar"` or `foo'a'` (Rust: UnknownPrefix, C++11 UDL)
+    UnknownLifetimePrefix,  // e.g., `foo'a` (Rust: UnknownPrefixLifetime)
+    InvalidRawStringPrefix, // Too many `#` or bad delimiter (Rust: GuardedStrPrefix / RawStrError)
+
+    // String & Character Literals
+    UnterminatedString,     // Missing closing `"` before newline/EOF (Rust/Clang/GCC/Zig)
+    UnterminatedChar,       // Missing closing `'` (Rust/Clang/GCC/Zig)
+    EmptyCharLiteral,       // `''` (Rust/Clang/GCC)
+    MultiCharInCharLiteral, // `'ab'` when invalid for target type (Rust/Clang/GCC)
+    InvalidEscapeSequence,  // Unknown `\x` escape (Clang/GCC/Zig/Rust parser)
+    InvalidUnicodeEscape,   // Malformed `\u{...}` or `\uXXXX` (Clang/GCC/Zig)
+    InvalidHexEscape,       // Incomplete `\xNN` escape (Clang/GCC/Zig)
+    UnescapedControlChar,   // Raw tab/newline inside single-line string (Zig)
+
+    // Numeric Literals
+    EmptyNumericDigits,      // `0x`, `0b`, `0o` with no digits (Rust: empty_int: true, Clang/GCC/Zig)
+    InvalidDigitForBase,     // e.g., `0b102` or `089` (Clang/GCC/Zig)
+    EmptyExponent,           // `1.0e` or `1e+` with no digits (Rust: empty_exponent: true, Clang/GCC/Zig)
+    HexFloatMissingExponent, // `0x1.fp` or hex float without `p`/`P` (Clang/GCC/Zig)
+    InvalidNumericSuffix,    // Invalid characters trailing a number (Clang/GCC/Zig)
+    NumericOverflow,         // Literal exceeds target integer width (GCC libcpp/Clang)
+
+    // Preprocessor / Directive-specific (Clang & GCC)
+    UnterminatedHeaderName, // Missing `>` or `"` in `#include`
+    InvalidPreprocessorDirective,
+    TrailingTokensInDirective,
+    StrayBackslashNewline, // Whitespace between `\` and `\n` (Clang/GCC)
+};
+
 namespace cora
 {
 
@@ -101,6 +185,8 @@ namespace cora
 
     struct Token
     {
+        using TIndex = std::uint32_t;
+
         enum class Tag : std::uint8_t
         {
 #define F(e, n) e,
@@ -116,6 +202,10 @@ namespace cora
             TOKENS_PUNCT
             PUNCT_END,
 
+            ERROR_START,
+            ERROR_TOKENS
+            ERROR_END,
+
             TOKEN_COUNT,
 
             // clang-format on
@@ -124,8 +214,8 @@ namespace cora
 
         struct Loc
         {
-            std::size_t start;
-            std::size_t end;
+            std::uint32_t start;
+            std::uint32_t end;
         };
 
         Tag tag = Tag::T_EOF;

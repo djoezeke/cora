@@ -3,13 +3,11 @@
 #include <Cora/CIR/CIR.h>
 #include <Cora/CodeGen/CBackend.h>
 #include <Cora/CodeGen/LLVMBackend.h>
-#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Frontend/Lower.h>
+#include <Cora/Lexer/Lexer.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Support/SourceManager.h>
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -19,7 +17,6 @@ namespace
 {
     using cora::core::FileID;
     using cora::core::SourceManager;
-    using cora::diag::DiagnosticEngine;
     using cora::parser::Parser;
 
     class Program final
@@ -29,9 +26,17 @@ namespace
         {
             const FileID id =
                 m_sources.add_virtual_file(std::move(name), std::move(source));
-            Parser parser(m_sources, m_diagnostics);
-            (void)parser.parse(id);
-            m_files.push_back(parser.take());
+            const auto *source_file = m_sources.get_file(id);
+            REQUIRE(source_file != nullptr);
+            cora::ast::AST ast;
+            ast.file_id = id;
+            ast.source.assign(source_file->GetContent());
+            ast.tokens = cora::lexer::Lexer(ast.source).lex();
+            {
+                Parser parser(ast);
+                (void)parser.parse();
+            }
+            m_files.push_back(std::move(ast));
         }
 
         [[nodiscard]] cora::frontend::LowerResult lower() const
@@ -57,7 +62,6 @@ namespace
 
     private:
         SourceManager m_sources;
-        DiagnosticEngine m_diagnostics;
         std::vector<cora::ast::AST> m_files;
     };
 
