@@ -1,0 +1,21 @@
+import "corelib::core";
+
+extern func puts(message: string) -> i32;
+extern func getchar() -> i32;
+extern func putchar(character: i32) -> i32;
+
+pub func println(message: string) -> i32 {
+    return puts(message);
+}
+
+pub func read_console_byte() -> i32 {
+    return getchar();
+}
+
+pub func write_console_byte(character: i32) -> i32 {
+    return putchar(character);
+}
+
+pub func io_succeeded(status: i32) -> bool {
+    return is_ok(status);
+}

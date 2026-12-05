@@ -1,0 +1,30 @@
+import "corelib::core";
+
+extern func fopen(path: string, mode: string) -> *u8;
+extern func fclose(file: *u8) -> i32;
+extern func fgetc(file: *u8) -> i32;
+extern func fputc(byte: i32, file: *u8) -> i32;
+
+pub func open_read(path: string) -> *u8 {
+    return fopen(path, "rb");
+}
+
+pub func open_write(path: string) -> *u8 {
+    return fopen(path, "wb");
+}
+
+pub func close(file: *u8) -> i32 {
+    return fclose(file);
+}
+
+pub func read_byte(file: *u8) -> i32 {
+    return fgetc(file);
+}
+
+pub func write_byte(byte: i32, file: *u8) -> i32 {
+    return fputc(byte, file);
+}
+
+pub func file_succeeded(status: i32) -> bool {
+    return is_ok(status);
+}

@@ -192,13 +192,18 @@ Pipeline:
    target intrinsics or fail.
 7. Emit `extern "C"` declarations and definitions with the requested linkage
    names.
-8. Emit `#line` directives only when debug/source mapping is requested and path
-   remapping is stable.
+8. Emit `#line` directives from source spans. The current driver preserves the
+   source-manager path as the filename; configurable path remapping is not yet
+   implemented.
 9. Verify the generated C with an internal syntax check where feasible.
 
 The C backend currently emits a subset for CIR + AIR (see
-`src/cora/CodeGen/CBackend.cpp`). The target design adds full type/layout
-coverage, ownership-safe lowering, C ABI fidelity, and deterministic output.
+`src/Cora/CodeGen/CBackend.cpp`). It emits a self-contained C translation unit,
+source `#line` mappings, and an optional companion header (`--emit-header`).
+The header uses standard C declarations and wraps them in `extern "C"` for
+C++ consumers. Source-level function identifiers are emitted without a Cora
+name-mangling prefix so the C symbol remains the identifier's C ABI name. The
+target design adds full type/layout coverage and ownership-safe lowering.
 
 Generated C is an artifact, not a source of truth. It is cached by the backend
 key and can be compiled by a conforming C compiler. The default build does not

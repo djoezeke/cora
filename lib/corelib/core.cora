@@ -1,0 +1,17 @@
+pub func min_u32(left: u32, right: u32) -> u32 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+pub func max_u32(left: u32, right: u32) -> u32 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+pub func is_ok(status: i32) -> bool {
+    return status >= 0;
+}

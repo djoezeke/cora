@@ -105,8 +105,10 @@ TEST_CASE("driver builds a project and emits C and LLVM IR",
     std::ostringstream c_content;
     c_content << c_file.rdbuf();
     REQUIRE(c_content.str().find("int main(void)") != std::string::npos);
-    REQUIRE(c_content.str().find("int32_t add(int32_t a, int32_t b)") !=
+    REQUIRE(c_content.str().find("uint32_t add(uint32_t a, uint32_t b)") !=
             std::string::npos);
+    REQUIRE(c_content.str().find("#line ") != std::string::npos);
+    REQUIRE(c_content.str().find("main.cora") != std::string::npos);
 
     std::ifstream ll_file(llvm_ir, std::ios::binary);
     std::ostringstream ll_content;
@@ -114,6 +116,144 @@ TEST_CASE("driver builds a project and emits C and LLVM IR",
     REQUIRE(ll_content.str().find("define i32 @main()") != std::string::npos);
     REQUIRE(ll_content.str().find("call i32 @add(i32 3, i32 2)") !=
             std::string::npos);
+}
+
+TEST_CASE("driver emits a companion C header on request",
+          "[driver][integration][header]")
+{
+    TemporaryProject project;
+    std::ostringstream out;
+    std::ostringstream err;
+
+    const int result = runDriver(
+        {"--emit-header", project.root.string()}, out, err);
+    INFO("stderr: " << err.str());
+    REQUIRE(result == 0);
+    REQUIRE(err.str().empty());
+
+    const fs::path header_path = project.root / "src" / "main.h";
+    REQUIRE(fs::is_regular_file(header_path));
+    std::ifstream header_file(header_path, std::ios::binary);
+    std::ostringstream header_content;
+    header_content << header_file.rdbuf();
+    REQUIRE(header_content.str().find("int main(void);") != std::string::npos);
+    REQUIRE(header_content.str().find(
+                "uint32_t add(uint32_t a, uint32_t b);") !=
+            std::string::npos);
+    REQUIRE(header_content.str().find("extern \"C\"") != std::string::npos);
+}
+
+TEST_CASE("driver resolves Cora libraries and declares hosted externs",
+          "[driver][integration][library]")
+{
+    TemporaryProject project;
+    writeFile(project.root / "src" / "main.cora", R"(
+import "corelib/core";
+import "std/io";
+import "std/file";
+
+pub func main() -> u32 {
+    let status := println("library test");
+    if (is_ok(status)) {
+        return min_u32(0, 1);
+    }
+    return 1;
+}
+)");
+    writeFile(project.root / "lib" / "corelib" / "core.cora", R"(
+pub func min_u32(left: u32, right: u32) -> u32 {
+    if (left < right) { return left; }
+    return right;
+}
+pub func is_ok(status: i32) -> bool { return status >= 0; }
+)");
+    writeFile(project.root / "lib" / "std" / "io.cora", R"(
+import "corelib/core";
+extern func puts(message: string) -> i32;
+extern func getchar() -> i32;
+extern func putchar(character: i32) -> i32;
+pub func println(message: string) -> i32 { return puts(message); }
+pub func read_console_byte() -> i32 { return getchar(); }
+pub func write_console_byte(character: i32) -> i32 {
+    return putchar(character);
+}
+)");
+    writeFile(project.root / "lib" / "std" / "file.cora", R"(
+extern func fopen(path: string, mode: string) -> *u8;
+extern func fclose(file: *u8) -> i32;
+pub func open_read(path: string) -> *u8 { return fopen(path, "rb"); }
+pub func close(file: *u8) -> i32 { return fclose(file); }
+)");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int result = runDriver(
+        {"--emit", "c", "--emit", "llvm-ir", "--emit-header",
+         project.root.string()},
+        out, err);
+    INFO("stderr: " << err.str());
+    REQUIRE(result == 0);
+
+    std::ifstream c_file(project.root / "src" / "main.c", std::ios::binary);
+    std::ostringstream c_content;
+    c_content << c_file.rdbuf();
+    REQUIRE(c_content.str().find("int32_t puts(const char * message);") !=
+            std::string::npos);
+    REQUIRE(c_content.str().find("fopen(") != std::string::npos);
+
+    std::ifstream ll_file(project.root / "src" / "main.ll", std::ios::binary);
+    std::ostringstream ll_content;
+    ll_content << ll_file.rdbuf();
+    REQUIRE(ll_content.str().find("declare i32 @puts(ptr)") !=
+            std::string::npos);
+    REQUIRE(ll_content.str().find("declare i32 @getchar()") !=
+            std::string::npos);
+    REQUIRE(ll_content.str().find("declare i32 @putchar(i32)") !=
+            std::string::npos);
+    REQUIRE(ll_content.str().find("declare ptr @fopen(ptr, ptr)") !=
+            std::string::npos);
+    REQUIRE(ll_content.str().find("call i32 @puts(ptr") !=
+            std::string::npos);
+    REQUIRE(ll_content.str().find("define i32 @puts") == std::string::npos);
+
+    std::ifstream header_file(project.root / "src" / "main.h",
+                              std::ios::binary);
+    std::ostringstream header_content;
+    header_content << header_file.rdbuf();
+    REQUIRE(header_content.str().find("println(") != std::string::npos);
+    REQUIRE(header_content.str().find("open_read(") != std::string::npos);
+    REQUIRE(header_content.str().find("puts(") == std::string::npos);
+    REQUIRE(header_content.str().find("fopen(") == std::string::npos);
+}
+
+TEST_CASE("core library compiles without hosted modules",
+          "[driver][integration][library]")
+{
+    TemporaryProject project;
+    writeFile(project.root / "src" / "main.cora", R"(
+import "corelib/core";
+pub func main() -> u32 { return min_u32(3, 5); }
+)");
+    writeFile(project.root / "lib" / "corelib" / "core.cora", R"(
+pub func min_u32(left: u32, right: u32) -> u32 {
+    if (left < right) { return left; }
+    return right;
+}
+)");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int result = runDriver(
+        {"--emit", "c", "--emit", "llvm-ir", project.root.string()}, out, err);
+    INFO("stderr: " << err.str());
+    REQUIRE(result == 0);
+
+    std::ifstream ll_file(project.root / "src" / "main.ll", std::ios::binary);
+    std::ostringstream ll_content;
+    ll_content << ll_file.rdbuf();
+    REQUIRE(ll_content.str().find("define i32 @min_u32") !=
+            std::string::npos);
+    REQUIRE(ll_content.str().find("declare ") == std::string::npos);
 }
 
 TEST_CASE("driver check reports unresolved names and writes no artifacts",

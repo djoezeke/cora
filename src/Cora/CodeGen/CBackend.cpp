@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace cora::codegen
 {
@@ -20,7 +21,7 @@ namespace cora::codegen
         }
 
         std::string sanitize(std::string result,
-                            const std::string &fallback = "cora_value")
+                             const std::string &fallback = "cora_value")
         {
             if (result.empty())
                 return fallback;
@@ -51,16 +52,32 @@ namespace cora::codegen
             case cir::TypeRefKind::Named:
             {
                 const std::string name(module.string(type.name));
-                if (name == "void" || name == "none") return "void";
-                if (name == "bool") return "bool";
-                if (name == "char" || name == "u8" || name == "i8") return "int8_t";
-                if (name == "u16" || name == "i16") return "int16_t";
-                if (name == "u32" || name == "i32") return "int32_t";
-                if (name == "u64" || name == "i64" || name == "int" ||
-                    name == "uint") return "int64_t";
-                if (name == "f32") return "float";
-                if (name == "f64") return "double";
-                if (name == "string" || name == "str") return "const char *";
+                if (name == "void" || name == "none")
+                    return "void";
+                if (name == "bool")
+                    return "bool";
+                if (name == "char" || name == "i8")
+                    return "int8_t";
+                if (name == "u8")
+                    return "uint8_t";
+                if (name == "u16")
+                    return "uint16_t";
+                if (name == "i16")
+                    return "int16_t";
+                if (name == "u32")
+                    return "uint32_t";
+                if (name == "i32")
+                    return "int32_t";
+                if (name == "u64" || name == "uint")
+                    return "uint64_t";
+                if (name == "i64" || name == "int")
+                    return "int64_t";
+                if (name == "f32")
+                    return "float";
+                if (name == "f64")
+                    return "double";
+                if (name == "string" || name == "str")
+                    return "const char *";
                 if (name.size() == 1 && name[0] >= 'A' && name[0] <= 'Z')
                     return "int64_t";
                 return sanitize(name, "cora_type");
@@ -88,29 +105,89 @@ namespace cora::codegen
             return cType(module, index) + " " + std::move(name);
         }
 
+        std::string cQuoted(std::string_view value)
+        {
+            std::string result;
+            result.reserve(value.size());
+            for (const char character : value)
+            {
+                if (character == '\\' || character == '"')
+                    result.push_back('\\');
+                if (character == '\n')
+                    result += "\\n";
+                else if (character == '\r')
+                    result += "\\r";
+                else
+                    result.push_back(character);
+            }
+            return result;
+        }
+
+        void emitLineDirective(std::ostream &out,
+                               const core::SourceManager *sources,
+                               core::SourceSpan span)
+        {
+            if (sources == nullptr || !span.is_valid())
+                return;
+            const core::SourceFile *file = sources->get_file(span.file_id);
+            const auto location = sources->resolve_location(span);
+            if (file == nullptr || !location)
+                return;
+            out << "#line " << location->line << " \""
+                << cQuoted(file->GetPath()) << "\"\n";
+        }
+
+        core::SourceSpan declarationSpan(const cir::Body &body)
+        {
+            if (!body.params.empty())
+                return body.params.front().span;
+            if (!body.roots.empty())
+                return body.insts[body.roots.front()].span;
+            return {};
+        }
+
         const char *binaryOperator(cora::Token::Tag tag)
         {
             switch (tag)
             {
-            case cora::Token::Tag::T_PLUS: return "+";
-            case cora::Token::Tag::T_MINUS: return "-";
-            case cora::Token::Tag::T_MUL: return "*";
-            case cora::Token::Tag::T_DIV: return "/";
-            case cora::Token::Tag::T_MOD: return "%";
-            case cora::Token::Tag::T_EQ: return "==";
-            case cora::Token::Tag::T_NEQ: return "!=";
-            case cora::Token::Tag::T_LT: return "<";
-            case cora::Token::Tag::T_GT: return ">";
-            case cora::Token::Tag::T_LTEQ: return "<=";
-            case cora::Token::Tag::T_GTEQ: return ">=";
-            case cora::Token::Tag::T_ANDAND: return "&&";
-            case cora::Token::Tag::T_OROR: return "||";
-            case cora::Token::Tag::T_BITAND: return "&";
-            case cora::Token::Tag::T_BITOR: return "|";
-            case cora::Token::Tag::T_XOR: return "^";
-            case cora::Token::Tag::T_SHL: return "<<";
-            case cora::Token::Tag::T_SHR: return ">>";
-            default: return "+";
+            case cora::Token::Tag::T_PLUS:
+                return "+";
+            case cora::Token::Tag::T_MINUS:
+                return "-";
+            case cora::Token::Tag::T_MUL:
+                return "*";
+            case cora::Token::Tag::T_DIV:
+                return "/";
+            case cora::Token::Tag::T_MOD:
+                return "%";
+            case cora::Token::Tag::T_EQ:
+                return "==";
+            case cora::Token::Tag::T_NEQ:
+                return "!=";
+            case cora::Token::Tag::T_LT:
+                return "<";
+            case cora::Token::Tag::T_GT:
+                return ">";
+            case cora::Token::Tag::T_LTEQ:
+                return "<=";
+            case cora::Token::Tag::T_GTEQ:
+                return ">=";
+            case cora::Token::Tag::T_ANDAND:
+                return "&&";
+            case cora::Token::Tag::T_OROR:
+                return "||";
+            case cora::Token::Tag::T_BITAND:
+                return "&";
+            case cora::Token::Tag::T_BITOR:
+                return "|";
+            case cora::Token::Tag::T_XOR:
+                return "^";
+            case cora::Token::Tag::T_SHL:
+                return "<<";
+            case cora::Token::Tag::T_SHR:
+                return ">>";
+            default:
+                return "+";
             }
         }
 
@@ -142,8 +219,7 @@ namespace cora::codegen
             case cir::Tag::Identifier:
                 return identifier(module, value->name);
             case cir::Tag::Unary:
-                return "(" + std::string(
-                                   value->op == cora::Token::Tag::T_MINUS ? "-" : "!") +
+                return "(" + std::string(value->op == cora::Token::Tag::T_MINUS ? "-" : "!") +
                        expression(module, body, instructions, value->a) + ")";
             case cir::Tag::Binary:
             case cir::Tag::Assign:
@@ -221,11 +297,13 @@ namespace cora::codegen
 
         void emitStatement(std::ostream &out, const cir::CIR &module,
                            const cir::Body &body, const AirList &instructions,
-                           cir::IIndex index, unsigned indent);
+                           cir::IIndex index, unsigned indent,
+                           const core::SourceManager *sources);
 
         void emitBlock(std::ostream &out, const cir::CIR &module,
                        const cir::Body &body, const AirList &instructions,
-                       cir::IIndex index, unsigned indent)
+                       cir::IIndex index, unsigned indent,
+                       const core::SourceManager *sources)
         {
             const air::AIRInstruction *block = findInstruction(instructions, index);
             if (block == nullptr)
@@ -233,7 +311,8 @@ namespace cora::codegen
             const cir::ListView children =
                 module.extraList(body, block->extra, block->extra_count);
             for (const std::uint32_t child : children)
-                emitStatement(out, module, body, instructions, child, indent);
+                emitStatement(out, module, body, instructions, child, indent,
+                              sources);
         }
 
         void emitIndent(std::ostream &out, unsigned count)
@@ -276,19 +355,23 @@ namespace cora::codegen
 
         void emitStatement(std::ostream &out, const cir::CIR &module,
                            const cir::Body &body, const AirList &instructions,
-                           cir::IIndex index, unsigned indent)
+                           cir::IIndex index, unsigned indent,
+                           const core::SourceManager *sources)
         {
             const air::AIRInstruction *value = findInstruction(instructions, index);
             if (value == nullptr)
                 return;
+            emitLineDirective(out, sources, value->span);
             switch (value->tag)
             {
             case cir::Tag::FnDecl:
             case cir::Tag::Block:
                 if (value->tag == cir::Tag::FnDecl)
-                    emitBlock(out, module, body, instructions, value->a, indent);
+                    emitBlock(out, module, body, instructions, value->a, indent,
+                              sources);
                 else
-                    emitBlock(out, module, body, instructions, index, indent);
+                    emitBlock(out, module, body, instructions, index, indent,
+                              sources);
                 break;
             case cir::Tag::ExprStmt:
                 emitIndent(out, indent);
@@ -297,7 +380,8 @@ namespace cora::codegen
             case cir::Tag::LetDecl:
                 emitIndent(out, indent);
                 out << cDeclaration(module, value->type_ref,
-                                    identifier(module, value->name)) << " = "
+                                    identifier(module, value->name))
+                    << " = "
                     << expression(module, body, instructions, value->b) << ";\n";
                 emitIndent(out, indent);
                 out << "(void)" << identifier(module, value->name) << ";\n";
@@ -311,13 +395,15 @@ namespace cora::codegen
                 emitIndent(out, indent);
                 out << "if (" << expression(module, body, instructions, value->a)
                     << ") {\n";
-                emitStatement(out, module, body, instructions, value->b, indent + 1);
+                emitStatement(out, module, body, instructions, value->b,
+                              indent + 1, sources);
                 emitIndent(out, indent);
                 out << "}";
                 if (value->c != cir::INull)
                 {
                     out << " else {\n";
-                    emitStatement(out, module, body, instructions, value->c, indent + 1);
+                    emitStatement(out, module, body, instructions, value->c,
+                                  indent + 1, sources);
                     emitIndent(out, indent);
                     out << "}";
                 }
@@ -327,7 +413,8 @@ namespace cora::codegen
                 emitIndent(out, indent);
                 out << "while (" << expression(module, body, instructions, value->a)
                     << ") {\n";
-                emitStatement(out, module, body, instructions, value->b, indent + 1);
+                emitStatement(out, module, body, instructions, value->b,
+                              indent + 1, sources);
                 emitIndent(out, indent);
                 out << "}\n";
                 break;
@@ -350,6 +437,20 @@ namespace cora::codegen
     std::string CBackend::generate(const cir::CIR &module,
                                    const air::AIRModule &air) const
     {
+        return generate(module, air, nullptr);
+    }
+
+    std::string CBackend::generate(
+        const cir::CIR &module, const air::AIRModule &air,
+        const core::SourceManager &sources) const
+    {
+        return generate(module, air, &sources);
+    }
+
+    std::string CBackend::generate(
+        const cir::CIR &module, const air::AIRModule &air,
+        const core::SourceManager *sources) const
+    {
         std::ostringstream out;
         out << "/* Generated by Cora from verified AIR. */\n"
             << "#include <stdint.h>\n"
@@ -360,11 +461,15 @@ namespace cora::codegen
         {
             if (body.is_function || body.name.empty() || body.is_type_alias)
                 continue;
+            if (!body.fields.empty())
+                emitLineDirective(out, sources, body.fields.front().span);
             out << "typedef struct " << sanitize(body.name) << " {\n";
             for (const cir::Field &field : body.fields)
-                out << "    " << cDeclaration(module, field.type_ref,
-                                                identifier(module, field.name, "field"))
+            {
+                emitLineDirective(out, sources, field.span);
+                out << "    " << cDeclaration(module, field.type_ref, identifier(module, field.name, "field"))
                     << ";\n";
+            }
             out << "} " << sanitize(body.name) << ";\n\n";
         }
         for (const cir::Body &body : module.bodies)
@@ -375,7 +480,8 @@ namespace cora::codegen
                 << sanitize(body.name) << ";\n";
         }
         if (std::any_of(module.bodies.begin(), module.bodies.end(),
-                        [](const cir::Body &body) { return body.is_type_alias; }))
+                        [](const cir::Body &body)
+                        { return body.is_type_alias; }))
             out << "\n";
 
         bool emitted_main = false;
@@ -387,6 +493,7 @@ namespace cora::codegen
             if (!body.is_function)
                 continue;
             const std::string name = sanitize(body.name, "cora_function");
+            emitLineDirective(out, sources, declarationSpan(body));
             emitted_main = emitted_main || name == "main";
             out << (name == "main" ? "int " : cType(module, body.return_type) + " ")
                 << name << "(";
@@ -426,6 +533,9 @@ namespace cora::codegen
                 continue;
             }
             const std::string name = sanitize(body.name, "cora_function");
+            if (body.is_extern)
+                continue;
+            emitLineDirective(out, sources, declarationSpan(body));
             out << (name == "main" ? "int " : cType(module, body.return_type) + " ")
                 << name << "(";
             if (body.params.empty())
@@ -445,7 +555,8 @@ namespace cora::codegen
                 air.instructions.begin() + function.first_instruction +
                     function.instruction_count);
             for (const cir::IIndex root : body.roots)
-                emitStatement(out, module, body, function_instructions, root, 1);
+                emitStatement(out, module, body, function_instructions, root, 1,
+                              sources);
             const bool guaranteed_return =
                 !body.roots.empty() &&
                 endsWithReturn(module, body, function_instructions,
@@ -456,6 +567,69 @@ namespace cora::codegen
         }
         if (!emitted_main)
             out << "int main(void) { return 0; }\n";
+        return out.str();
+    }
+
+    std::string CBackend::generateHeader(const cir::CIR &module,
+                                         const air::AIRModule &air) const
+    {
+        std::ostringstream out;
+        out << "#ifndef CORA_GENERATED_H\n"
+            << "#define CORA_GENERATED_H\n\n"
+            << "#include <stdint.h>\n"
+            << "#include <stddef.h>\n"
+            << "#include <stdbool.h>\n\n"
+            << "#ifdef __cplusplus\n"
+            << "extern \"C\" {\n"
+            << "#endif\n\n";
+
+        for (const cir::Body &body : module.bodies)
+        {
+            if (body.is_function || body.name.empty() || body.is_type_alias)
+                continue;
+            out << "typedef struct " << sanitize(body.name) << " {\n";
+            for (const cir::Field &field : body.fields)
+                out << "    " << cDeclaration(module, field.type_ref, identifier(module, field.name, "field"))
+                    << ";\n";
+            out << "} " << sanitize(body.name) << ";\n\n";
+        }
+        for (const cir::Body &body : module.bodies)
+        {
+            if (!body.is_type_alias || body.name.empty())
+                continue;
+            out << "typedef " << cType(module, body.alias_type) << " "
+                << sanitize(body.name) << ";\n";
+        }
+        if (std::any_of(module.bodies.begin(), module.bodies.end(),
+                        [](const cir::Body &body)
+                        { return body.is_type_alias; }))
+            out << "\n";
+
+        for (const air::AIRFunction &function : air.functions)
+        {
+            if (function.body >= module.bodies.size())
+                continue;
+            const cir::Body &body = module.bodies[function.body];
+            if (!body.is_function || body.is_extern)
+                continue;
+            const std::string name = sanitize(body.name, "cora_function");
+            out << (name == "main" ? "int " : cType(module, body.return_type) + " ")
+                << name << "(";
+            if (body.params.empty())
+                out << "void";
+            for (std::size_t index = 0; index < body.params.size(); ++index)
+            {
+                if (index != 0)
+                    out << ", ";
+                out << cDeclaration(module, body.params[index].type_ref,
+                                    identifier(module, body.params[index].name));
+            }
+            out << ");\n";
+        }
+        out << "\n#ifdef __cplusplus\n"
+            << "}\n"
+            << "#endif\n\n"
+            << "#endif /* CORA_GENERATED_H */\n";
         return out.str();
     }
 } // namespace cora::codegen

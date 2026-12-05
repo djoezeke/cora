@@ -57,6 +57,37 @@ TEST_CASE("C backend emits a main function from verified AIR", "[codegen][c]")
     REQUIRE(source.find("return 42;") != std::string::npos);
 }
 
+TEST_CASE("C backend emits a portable header with matching declarations",
+          "[codegen][c][header]")
+{
+    cora::cir::CIR module;
+    const auto point_index = module.addBody("Point");
+    cora::cir::Body &point = module.bodies[point_index];
+    point.fields.push_back(
+        {module.internString("x"), add_named_type(module, "i32"), {}});
+    add_main(module, 42);
+    const auto function_index = module.addBody("add");
+    cora::cir::Body &function = module.bodies[function_index];
+    function.is_function = true;
+    function.return_type = add_named_type(module, "i32");
+    function.params.push_back(
+        {module.internString("left"), add_named_type(module, "i32"), {}});
+    function.params.push_back(
+        {module.internString("right"), add_named_type(module, "i32"), {}});
+
+    const auto air = cora::air::SemanticAnalyzer{}.analyze(module);
+    REQUIRE(air.verified);
+    const std::string header =
+        cora::codegen::CBackend{}.generateHeader(module, air);
+    REQUIRE(header.find("#ifndef CORA_GENERATED_H") != std::string::npos);
+    REQUIRE(header.find("#ifdef __cplusplus") != std::string::npos);
+    REQUIRE(header.find("typedef struct Point") != std::string::npos);
+    REQUIRE(header.find("int32_t x;") != std::string::npos);
+    REQUIRE(header.find("int main(void);") != std::string::npos);
+    REQUIRE(header.find("int32_t add(int32_t left, int32_t right);") !=
+            std::string::npos);
+}
+
 TEST_CASE("C backend emits struct fields using their C types",
           "[codegen][types]")
 {

@@ -163,9 +163,59 @@ pub func add(a: u32, b: u32) -> u32 {
     const std::string c =
         cora::codegen::CBackend{}.generate(lowered.cir, legacy);
     REQUIRE(c.find("int main(void)") != std::string::npos);
-    REQUIRE(c.find("int32_t add(int32_t a, int32_t b)") !=
+    REQUIRE(c.find("uint32_t add(uint32_t a, uint32_t b)") !=
             std::string::npos);
     REQUIRE(c.find("return (a + b);") != std::string::npos);
+}
+
+TEST_CASE("frontend lowers struct methods for C and LLVM backends",
+          "[frontend][codegen][struct]")
+{
+    Program program;
+    program.add("vec.cora", R"(
+pub struct Vec2 {
+    x: u32,
+    y: u32,
+
+    pub func init(x: u32, y: u32) -> Vec2 {
+        return {x: x, y: y};
+    }
+
+    pub func get_x(self: Vec2) -> u32 {
+        return self.x;
+    }
+}
+)");
+    program.add("main.cora", R"(
+pub func main() -> u32 {
+    let value := Vec2::init(7, 9);
+    if (value.get_x() != 7) {
+        return 1;
+    }
+    return 0;
+}
+)");
+
+    const cora::frontend::LowerResult lowered = program.lower();
+    REQUIRE(lowered.ok());
+
+    const cora::air::AIRModule legacy =
+        cora::air::SemanticAnalyzer{}.analyze(lowered.cir);
+    REQUIRE(legacy.verified);
+    const std::string c =
+        cora::codegen::CBackend{}.generate(lowered.cir, legacy);
+    REQUIRE(c.find("typedef struct Vec2") != std::string::npos);
+    REQUIRE(c.find("return (Vec2){.x = x, .y = y};") != std::string::npos);
+    REQUIRE(c.find("get_x(value)") != std::string::npos);
+
+    const cora::air::CfgModule cfg = cora::air::lowerToCfg(lowered.cir);
+    REQUIRE(cfg.verified);
+    const std::string llvm =
+        cora::codegen::LLVMBackend{}.generate(lowered.cir, cfg);
+    REQUIRE(llvm.find("%struct.Vec2 = type { i32, i32 }") !=
+            std::string::npos);
+    REQUIRE(llvm.find("insertvalue %struct.Vec2") != std::string::npos);
+    REQUIRE(llvm.find("extractvalue %struct.Vec2") != std::string::npos);
 }
 
 TEST_CASE("frontend reports unresolved calls", "[frontend][lower]")

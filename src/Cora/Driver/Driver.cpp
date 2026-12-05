@@ -1,19 +1,17 @@
-#include <Cora/Driver/Driver.h>
-
 #include <Cora/AIR/AIR.h>
 #include <Cora/AIR/CFG.h>
 #include <Cora/CIR/CIR.h>
 #include <Cora/CodeGen/CBackend.h>
 #include <Cora/CodeGen/LLVMBackend.h>
+#include <Cora/Driver/Driver.h>
 #include <Cora/Driver/Manifest.h>
 #include <Cora/Frontend/Lower.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Support/SourceManager.h>
 
-#include <argparse.h>
-
 #include <algorithm>
+#include <argparse.h>
 #include <chrono>
 #include <cstddef>
 #include <deque>
@@ -42,6 +40,7 @@ namespace cora::driver
             Stats,
             C,
             LLVMIR,
+            Header,
             Ast,
             Cir,
             Air,
@@ -53,6 +52,7 @@ namespace cora::driver
             bool check = false;
             bool verbose = false;
             bool version = false;
+            bool emit_header = false;
             std::vector<std::string> paths;
             std::vector<std::string> emits;
             std::optional<fs::path> output;
@@ -72,6 +72,7 @@ namespace cora::driver
             air::AIRModule legacy_air;
             air::CfgModule cfg;
             std::string c_source;
+            std::string c_header;
             std::string llvm_ir;
         };
 
@@ -122,6 +123,8 @@ namespace cora::driver
                 return EmitKind::C;
             if (text == "llvm-ir" || text == "llvm")
                 return EmitKind::LLVMIR;
+            if (text == "header")
+                return EmitKind::Header;
             if (text == "ast")
                 return EmitKind::Ast;
             if (text == "cir")
@@ -138,13 +141,22 @@ namespace cora::driver
         {
             switch (kind)
             {
-            case EmitKind::C: return ".c";
-            case EmitKind::LLVMIR: return ".ll";
-            case EmitKind::Ast: return ".ast";
-            case EmitKind::Cir: return ".cir";
-            case EmitKind::Air: return ".air";
-            case EmitKind::Tokens: return ".tokens";
-            default: return {};
+            case EmitKind::C:
+                return ".c";
+            case EmitKind::LLVMIR:
+                return ".ll";
+            case EmitKind::Header:
+                return ".h";
+            case EmitKind::Ast:
+                return ".ast";
+            case EmitKind::Cir:
+                return ".cir";
+            case EmitKind::Air:
+                return ".air";
+            case EmitKind::Tokens:
+                return ".tokens";
+            default:
+                return {};
             }
         }
 
@@ -245,25 +257,61 @@ namespace cora::driver
                                 parsed.ast.mainToken(declaration)));
                         if (target.empty())
                             continue;
-                        if (fs::path(target).extension() != ".cora")
-                            target += ".cora";
-
-                        fs::path candidate = path.parent_path() / target;
-                        if (!fs::is_regular_file(candidate, code) && manifest)
+                        std::vector<std::string> import_targets;
+                        import_targets.push_back(target);
+                        std::string module_path = target;
+                        std::size_t scope = module_path.find("::");
+                        while (scope != std::string::npos)
                         {
-                            const fs::path project_candidate =
-                                manifest->root / "src" / target;
-                            if (fs::is_regular_file(project_candidate, code))
-                                candidate = project_candidate;
-                            else
-                            {
-                                const fs::path root_candidate =
-                                    manifest->root / target;
-                                if (fs::is_regular_file(root_candidate, code))
-                                    candidate = root_candidate;
-                            }
+                            module_path.replace(scope, 2, "/");
+                            scope = module_path.find("::", scope + 1);
                         }
-                        if (!fs::is_regular_file(candidate, code))
+                        if (module_path != target)
+                            import_targets.push_back(module_path);
+                        const std::size_t final_scope = target.rfind("::");
+                        if (final_scope != std::string::npos)
+                            import_targets.push_back(
+                                target.substr(0, final_scope));
+
+                        fs::path candidate;
+                        bool resolved = false;
+                        for (const std::string &import_target : import_targets)
+                        {
+                            fs::path relative(import_target);
+                            if (relative.extension() != ".cora")
+                                relative += ".cora";
+                            std::vector<fs::path> candidates{
+                                path.parent_path() / relative};
+                            if (manifest)
+                            {
+                                candidates.push_back(manifest->root / "src" /
+                                                     relative);
+                                candidates.push_back(manifest->root / relative);
+                                fs::path library_root = manifest->root;
+                                while (!library_root.empty())
+                                {
+                                    candidates.push_back(library_root / "lib" /
+                                                         relative);
+                                    const fs::path parent =
+                                        library_root.parent_path();
+                                    if (parent == library_root)
+                                        break;
+                                    library_root = parent;
+                                }
+                            }
+                            for (const fs::path &possible : candidates)
+                            {
+                                if (fs::is_regular_file(possible, code))
+                                {
+                                    candidate = possible;
+                                    resolved = true;
+                                    break;
+                                }
+                            }
+                            if (resolved)
+                                break;
+                        }
+                        if (!resolved)
                         {
                             error = "cannot resolve import '" + target +
                                     "' from " + path.string();
@@ -310,8 +358,7 @@ namespace cora::driver
                         out << air::cfgOpName(instruction.op);
                         if (instruction.op == air::CfgOp::Binary ||
                             instruction.op == air::CfgOp::Unary)
-                            out << " op=" << static_cast<int>(
-                                instruction.token_op);
+                            out << " op=" << static_cast<int>(instruction.token_op);
                         if (instruction.op == air::CfgOp::ConstInt)
                             out << ' ' << instruction.int_value;
                         if (instruction.op == air::CfgOp::ConstBool)
@@ -391,6 +438,9 @@ namespace cora::driver
         parser.add_argument("--out-dir")
             .metavar("DIR")
             .help("write emitted artifacts into DIR");
+        parser.add_argument("--emit-header")
+            .action("store_true")
+            .help("also emit a C-compatible header next to the C source");
         parser.add_argument("--emit")
             .action("append")
             .default_value("c")
@@ -441,6 +491,8 @@ namespace cora::driver
         }
         if (parsed->provided("output"))
             options.output = fs::path(parsed->get<std::string>("output"));
+        options.emit_header =
+            parsed->provided("emit_header") && parsed->get<bool>("emit_header");
         if (parsed->provided("out_dir"))
             options.out_dir = fs::path(parsed->get<std::string>("out_dir"));
         if (parsed->provided("manifest"))
@@ -496,12 +548,10 @@ namespace cora::driver
             }
             emits.push_back(*kind);
         }
-        const bool produces_artifacts =
-            std::any_of(emits.begin(), emits.end(), [](EmitKind kind)
-                        {
-                            return kind != EmitKind::Check &&
-                                   kind != EmitKind::Stats;
-                        });
+        const bool produces_artifacts = options.emit_header ||
+                                        std::any_of(emits.begin(), emits.end(), [](EmitKind kind)
+                                                    { return kind != EmitKind::Check &&
+                                                             kind != EmitKind::Stats; });
 
         std::optional<Manifest> manifest;
         std::string manifest_error;
@@ -619,12 +669,18 @@ namespace cora::driver
         compilation.cfg.module_id = files.front().path.stem().string();
 
         const bool wants_c =
-            std::find(emits.begin(), emits.end(), EmitKind::C) != emits.end();
+            options.emit_header ||
+            std::find(emits.begin(), emits.end(), EmitKind::C) != emits.end() ||
+            std::find(emits.begin(), emits.end(), EmitKind::Header) != emits.end();
         const bool wants_llvm =
             std::find(emits.begin(), emits.end(), EmitKind::LLVMIR) !=
             emits.end();
         if (wants_c)
             compilation.c_source = codegen::CBackend{}.generate(
+                compilation.lowered.cir, compilation.legacy_air, sources);
+        if (options.emit_header ||
+            std::find(emits.begin(), emits.end(), EmitKind::Header) != emits.end())
+            compilation.c_header = codegen::CBackend{}.generateHeader(
                 compilation.lowered.cir, compilation.legacy_air);
         if (wants_llvm)
             compilation.llvm_ir = codegen::LLVMBackend{}.generate(
@@ -686,6 +742,7 @@ namespace cora::driver
             }
             case EmitKind::C:
             case EmitKind::LLVMIR:
+            case EmitKind::Header:
             case EmitKind::Ast:
             case EmitKind::Cir:
             case EmitKind::Air:
@@ -696,6 +753,8 @@ namespace cora::driver
                     content << compilation.c_source;
                 else if (kind == EmitKind::LLVMIR)
                     content << compilation.llvm_ir;
+                else if (kind == EmitKind::Header)
+                    content << compilation.c_header;
                 else if (kind == EmitKind::Ast)
                 {
                     for (const ParsedFile &file : files)
@@ -747,6 +806,27 @@ namespace cora::driver
                 break;
             }
             }
+        }
+
+        if (options.emit_header &&
+            std::find(emits.begin(), emits.end(), EmitKind::Header) == emits.end())
+        {
+            fs::path header_path = output_directory /
+                                   (entry.stem().string() + ".h");
+            if (options.output && *options.output != "-" &&
+                emits.size() == 1 && !options.out_dir)
+            {
+                header_path = *options.output;
+                header_path.replace_extension(".h");
+            }
+            std::string write_error;
+            if (!writeOutput(header_path, compilation.c_header, out, write_error))
+            {
+                err << "cora: " << write_error << '\n';
+                return 2;
+            }
+            if (options.verbose && header_path != "-")
+                out << "wrote " << header_path.string() << '\n';
         }
 
         return 0;

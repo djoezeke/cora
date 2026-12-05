@@ -14,12 +14,17 @@ Build and inspect a source file:
 cora --emit stats source.cora
 cora --emit check source.cora
 cora --emit c -o source.c source.cora
+cora --emit-header -o source.c source.cora
 cora --emit llvm-ir -o source.ll source.cora
 ```
 
 When `-o` is omitted, `cora --emit c source.cora` writes the generated output
 next to the input as `source.c`. The same naming rule applies to textual LLVM
 IR (`source.ll`) and the other dump formats.
+`--emit-header` additionally writes `source.h`; it contains the generated
+types and declarations, uses C linkage when included from C++, and can be
+included by C or C++ compilers. The generated C remains self-contained and
+preserves source locations with `#line` directives.
 
 A project can be built or checked by pointing the driver at its directory or
 `cora.toml` manifest:
@@ -29,6 +34,15 @@ cora build examples/pro
 cora check examples/pro
 cora --emit c --emit llvm-ir examples/pro
 ```
+
+## Core and hosted libraries
+
+The Cora-authored libraries are under `lib/`. `lib/corelib/` contains
+platform-independent helpers; `lib/std/` provides hosted console and
+byte-oriented file I/O using the hosted C ABI. Import them from a project with
+`import "corelib/core";`, `import "std/io";`, and `import "std/file";`.
+The project driver searches the project and its parent `lib/` directories for
+library modules.
 
 The driver parses the manifest with `mytoml`, resolves the entry point from
 `[project]`/`[package]` metadata (falling back to `src/main.cora`), and loads

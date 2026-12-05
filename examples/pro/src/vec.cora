@@ -9,11 +9,11 @@ pub struct Vec2 {
         };
     }
 
-    pub func(self: *Vec2) get_y(self: Vec2) -> u32 {
+    pub func get_y(self: Vec2) -> u32 {
         return self.y;
     }
 
-    pub func(self: *Vec2) get_x(self: Vec2) -> u32 {
+    pub func get_x(self: Vec2) -> u32 {
         return self.x;
     }
 

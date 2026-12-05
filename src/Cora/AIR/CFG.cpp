@@ -247,6 +247,16 @@ namespace cora::air
                     result = emitValue(std::move(instruction));
                     break;
                 }
+                case cir::Tag::StringLit:
+                {
+                    CfgInstruction instruction;
+                    instruction.op = CfgOp::ConstString;
+                    instruction.type = value.type_ref;
+                    instruction.string_value =
+                        std::string(m_cir->string(value.name));
+                    result = emitValue(std::move(instruction));
+                    break;
+                }
                 case cir::Tag::NullLit:
                     result = lowerConstant(0, value.type_ref);
                     break;
@@ -339,6 +349,74 @@ namespace cora::air
                                          value.extra_count);
                     for (const std::uint32_t argument : args)
                         instruction.args.push_back(lowerExpression(argument));
+                    result = emitValue(std::move(instruction));
+                    break;
+                }
+                case cir::Tag::StructInit:
+                {
+                    if (value.type_ref == cir::TNull ||
+                        value.type_ref >= m_cir->types.size() ||
+                        m_cir->types[value.type_ref].kind !=
+                            cir::TypeRefKind::Named)
+                    {
+                        error("struct initializer has no named type");
+                        result = lowerConstant(0, value.type_ref);
+                        break;
+                    }
+                    const std::string type_name(
+                        m_cir->string(m_cir->types[value.type_ref].name));
+                    const cir::Body *struct_body = nullptr;
+                    for (const cir::Body &candidate : m_cir->bodies)
+                    {
+                        if (!candidate.is_function &&
+                            candidate.name == type_name)
+                        {
+                            struct_body = &candidate;
+                            break;
+                        }
+                    }
+                    if (struct_body == nullptr)
+                    {
+                        error("unknown struct type '" + type_name + "'");
+                        result = lowerConstant(0, value.type_ref);
+                        break;
+                    }
+
+                    std::unordered_map<std::string, cir::IIndex> initializers;
+                    const cir::ListView fields = m_cir->extraList(
+                        *m_body, value.extra, value.extra_count);
+                    for (std::size_t field = 0; field + 1 < fields.size();
+                         field += 2)
+                    {
+                        initializers[std::string(m_cir->string(fields[field]))] =
+                            fields[field + 1];
+                    }
+
+                    CfgInstruction instruction;
+                    instruction.op = CfgOp::StructInit;
+                    instruction.type = value.type_ref;
+                    instruction.callee = type_name;
+                    for (const cir::Field &field : struct_body->fields)
+                    {
+                        const std::string field_name(
+                            m_cir->string(field.name));
+                        const auto initializer = initializers.find(field_name);
+                        instruction.args.push_back(
+                            initializer == initializers.end()
+                                ? lowerConstant(0, field.type_ref)
+                                : lowerExpression(initializer->second));
+                    }
+                    result = emitValue(std::move(instruction));
+                    break;
+                }
+                case cir::Tag::FieldAccess:
+                {
+                    CfgInstruction instruction;
+                    instruction.op = CfgOp::FieldAccess;
+                    instruction.type = value.type_ref;
+                    instruction.callee =
+                        std::string(m_cir->string(value.name));
+                    instruction.lhs = lowerExpression(value.a);
                     result = emitValue(std::move(instruction));
                     break;
                 }
@@ -496,18 +574,36 @@ namespace cora::air
     {
         switch (op)
         {
-        case CfgOp::Invalid: return "invalid";
-        case CfgOp::Param: return "param";
-        case CfgOp::ConstInt: return "const.int";
-        case CfgOp::ConstFloat: return "const.float";
-        case CfgOp::ConstBool: return "const.bool";
-        case CfgOp::Unary: return "unary";
-        case CfgOp::Binary: return "binary";
-        case CfgOp::Call: return "call";
-        case CfgOp::Return: return "return";
-        case CfgOp::Branch: return "branch";
-        case CfgOp::CondBranch: return "condbranch";
-        case CfgOp::Phi: return "phi";
+        case CfgOp::Invalid:
+            return "invalid";
+        case CfgOp::Param:
+            return "param";
+        case CfgOp::ConstInt:
+            return "const.int";
+        case CfgOp::ConstFloat:
+            return "const.float";
+        case CfgOp::ConstBool:
+            return "const.bool";
+        case CfgOp::ConstString:
+            return "const.string";
+        case CfgOp::Unary:
+            return "unary";
+        case CfgOp::Binary:
+            return "binary";
+        case CfgOp::Call:
+            return "call";
+        case CfgOp::StructInit:
+            return "struct.init";
+        case CfgOp::FieldAccess:
+            return "field.access";
+        case CfgOp::Return:
+            return "return";
+        case CfgOp::Branch:
+            return "branch";
+        case CfgOp::CondBranch:
+            return "condbranch";
+        case CfgOp::Phi:
+            return "phi";
         }
         return "?";
     }

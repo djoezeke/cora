@@ -104,14 +104,30 @@ namespace cora::frontend
                     const char escaped = text[++index];
                     switch (escaped)
                     {
-                    case 'n': result.push_back('\n'); break;
-                    case 'r': result.push_back('\r'); break;
-                    case 't': result.push_back('\t'); break;
-                    case '0': result.push_back('\0'); break;
-                    case '\\': result.push_back('\\'); break;
-                    case '\'': result.push_back('\''); break;
-                    case '"': result.push_back('"'); break;
-                    default: result.push_back(escaped); break;
+                    case 'n':
+                        result.push_back('\n');
+                        break;
+                    case 'r':
+                        result.push_back('\r');
+                        break;
+                    case 't':
+                        result.push_back('\t');
+                        break;
+                    case '0':
+                        result.push_back('\0');
+                        break;
+                    case '\\':
+                        result.push_back('\\');
+                        break;
+                    case '\'':
+                        result.push_back('\'');
+                        break;
+                    case '"':
+                        result.push_back('"');
+                        break;
+                    default:
+                        result.push_back(escaped);
+                        break;
                     }
                 }
                 return result;
@@ -317,8 +333,8 @@ namespace cora::frontend
             void error(const std::string &message)
             {
                 m_result.errors.push_back(m_current_path.empty()
-                                             ? message
-                                             : m_current_path + ": " + message);
+                                              ? message
+                                              : m_current_path + ": " + message);
             }
 
             [[nodiscard]] cir::IIndex addInstruction(cir::Inst inst,
@@ -336,6 +352,50 @@ namespace cora::frontend
                     index >= m_current_body->insts.size())
                     return cir::TNull;
                 return m_current_body->insts[index].type_ref;
+            }
+
+            [[nodiscard]] bool isScopeAccess(const ast::AST &ast,
+                                             Node::NIndex node) const
+            {
+                if (node == NNull ||
+                    ast.tag(node) != Node::Tag::FieldAccess)
+                    return false;
+                const Node field_access = ast.node(node);
+                const core::SourceSpan base =
+                    ast.span(field_access.data.field_access.base);
+                const core::SourceSpan field =
+                    ast.tokenSpan(field_access.data.field_access.field);
+                if (base.file_id == core::INVALID_FILE_ID ||
+                    field.file_id != base.file_id ||
+                    field.start_offset < base.end_offset ||
+                    field.start_offset > ast.source.size())
+                    return false;
+                const std::string_view separator =
+                    std::string_view(ast.source).substr(base.end_offset, field.start_offset - base.end_offset);
+                return separator.find("::") != std::string_view::npos;
+            }
+
+            [[nodiscard]] cir::TIndex fieldType(cir::TIndex base_type,
+                                                std::string_view field) const
+            {
+                if (base_type == cir::TNull ||
+                    base_type >= m_cir.types.size())
+                    return cir::TNull;
+                const cir::TypeRefInfo &type = m_cir.types[base_type];
+                if (type.kind != cir::TypeRefKind::Named)
+                    return cir::TNull;
+                const std::string_view type_name = m_cir.string(type.name);
+                for (const cir::Body &body : m_cir.bodies)
+                {
+                    if (body.name != type_name)
+                        continue;
+                    for (const cir::Field &member : body.fields)
+                    {
+                        if (m_cir.string(member.name) == field)
+                            return member.type_ref;
+                    }
+                }
+                return cir::TNull;
             }
 
             void pushScope() { m_scopes.emplace_back(); }
@@ -372,49 +432,90 @@ namespace cora::frontend
                     ast.extra(root.extra_data.at, root.extra_data.count);
                 for (const Node::NIndex decl : decls)
                 {
-                    if (ast.tag(decl) != Node::Tag::FnDecl)
+                    if (ast.tag(decl) == Node::Tag::FnDecl)
+                    {
+                        collectFunctionSignature(ast, decl);
+                        continue;
+                    }
+                    if (ast.tag(decl) != Node::Tag::StructDecl)
                         continue;
 
                     const std::string name = text(ast, ast.mainToken(decl));
                     if (name.empty())
                     {
-                        error("function declaration is missing a name");
-                        continue;
-                    }
-                    if (m_functions.find(name) != m_functions.end())
-                    {
-                        error("duplicate function '" + name + "'");
+                        error("struct declaration is missing a name");
                         continue;
                     }
 
-                    FunctionInfo info;
-                    info.name = name;
-                    for (const Node::NIndex param : ast.parameters(decl))
+                    const cir::BIndex struct_index = m_cir.addBody(name);
+                    const ast::IndexList members = ast.extra(
+                        ast.data(decl).extra_data.at,
+                        ast.data(decl).extra_data.count);
+                    for (const Node::NIndex member : members)
                     {
-                        info.param_names.push_back(
-                            text(ast, ast.mainToken(param)));
-                        info.param_types.push_back(
-                            lowerType(ast, ast.paramType(param)));
+                        if (ast.tag(member) == Node::Tag::FieldDecl)
+                        {
+                            const Node field = ast.node(member);
+                            cir::Field lowered_field;
+                            lowered_field.name =
+                                m_cir.internString(text(ast, field.main_token));
+                            lowered_field.type_ref =
+                                lowerType(ast, field.data.let_decl.type);
+                            lowered_field.span = ast.span(member);
+                            m_cir.bodies[struct_index].fields.push_back(
+                                lowered_field);
+                        }
+                        else if (ast.tag(member) == Node::Tag::FnDecl)
+                        {
+                            collectFunctionSignature(ast, member);
+                        }
                     }
-                    info.return_type = lowerType(ast, ast.returnType(decl));
-
-                    info.body = m_cir.addBody(name);
-                    cir::Body &body = m_cir.bodies[info.body];
-                    body.is_function = true;
-                    body.return_type = info.return_type;
-                    body.is_extern =
-                        ast.data(decl).fn_decl.body == NNull;
-                    for (std::size_t index = 0;
-                         index < info.param_names.size(); ++index)
-                    {
-                        cir::Param param;
-                        param.name = m_cir.internString(info.param_names[index]);
-                        param.type_ref = info.param_types[index];
-                        param.span = ast.span(decl);
-                        body.params.push_back(param);
-                    }
-                    m_functions.emplace(name, std::move(info));
                 }
+            }
+
+            void collectFunctionSignature(const ast::AST &ast,
+                                          Node::NIndex declaration)
+            {
+                const std::string name =
+                    text(ast, ast.mainToken(declaration));
+                if (name.empty())
+                {
+                    error("function declaration is missing a name");
+                    return;
+                }
+                if (m_functions.find(name) != m_functions.end())
+                {
+                    error("duplicate function '" + name + "'");
+                    return;
+                }
+
+                FunctionInfo info;
+                info.name = name;
+                for (const Node::NIndex param : ast.parameters(declaration))
+                {
+                    info.param_names.push_back(
+                        text(ast, ast.mainToken(param)));
+                    info.param_types.push_back(
+                        lowerType(ast, ast.paramType(param)));
+                }
+                info.return_type =
+                    lowerType(ast, ast.returnType(declaration));
+                info.body = m_cir.addBody(name);
+                cir::Body &body = m_cir.bodies[info.body];
+                body.is_function = true;
+                body.return_type = info.return_type;
+                body.is_extern =
+                    ast.data(declaration).fn_decl.body == NNull;
+                for (std::size_t index = 0;
+                     index < info.param_names.size(); ++index)
+                {
+                    cir::Param param;
+                    param.name = m_cir.internString(info.param_names[index]);
+                    param.type_ref = info.param_types[index];
+                    param.span = ast.span(declaration);
+                    body.params.push_back(param);
+                }
+                m_functions.emplace(name, std::move(info));
             }
 
             void lowerUnit(const SourceUnit &unit)
@@ -428,9 +529,21 @@ namespace cora::frontend
                     ast.extra(root.extra_data.at, root.extra_data.count);
                 for (const Node::NIndex decl : decls)
                 {
-                    if (ast.tag(decl) != Node::Tag::FnDecl)
+                    if (ast.tag(decl) == Node::Tag::FnDecl)
+                    {
+                        lowerFunction(ast, decl);
                         continue;
-                    lowerFunction(ast, decl);
+                    }
+                    if (ast.tag(decl) != Node::Tag::StructDecl)
+                        continue;
+                    const ast::IndexList members = ast.extra(
+                        ast.data(decl).extra_data.at,
+                        ast.data(decl).extra_data.count);
+                    for (const Node::NIndex member : members)
+                    {
+                        if (ast.tag(member) == Node::Tag::FnDecl)
+                            lowerFunction(ast, member);
+                    }
                 }
             }
 
@@ -635,8 +748,8 @@ namespace cora::frontend
             }
 
             [[nodiscard]] cir::IIndex makeIdentifier(const std::string &name,
-                                                    cir::TIndex type,
-                                                    core::SourceSpan span)
+                                                     cir::TIndex type,
+                                                     core::SourceSpan span)
             {
                 cir::Inst inst;
                 inst.tag = cir::Tag::Identifier;
@@ -771,8 +884,19 @@ namespace cora::frontend
                     inst.tag = cir::Tag::Call;
                     const Node::NIndex callee = value.data.call.callee;
                     std::string callee_name;
+                    Node::NIndex receiver = NNull;
                     if (callee != NNull &&
-                        ast.tag(callee) == Node::Tag::Identifier)
+                        ast.tag(callee) == Node::Tag::FieldAccess)
+                    {
+                        const Node field = ast.node(callee);
+                        callee_name =
+                            text(ast, field.data.field_access.field);
+                        if (!isScopeAccess(ast, callee))
+                            receiver = field.data.field_access.base;
+                        inst.a = makeIdentifier(callee_name, cir::TNull, span);
+                    }
+                    else if (callee != NNull &&
+                             ast.tag(callee) == Node::Tag::Identifier)
                     {
                         callee_name = text(ast, ast.mainToken(callee));
                         inst.a = makeIdentifier(callee_name, cir::TNull, span);
@@ -783,6 +907,8 @@ namespace cora::frontend
                     }
 
                     std::vector<std::uint32_t> arguments;
+                    if (receiver != NNull)
+                        arguments.push_back(lowerExpression(ast, receiver));
                     const ast::IndexList args = ast.extra(
                         value.data.call.args, value.data.call.arg_count);
                     for (const Node::NIndex argument : args)
@@ -818,9 +944,10 @@ namespace cora::frontend
                     cir::Inst inst;
                     inst.tag = cir::Tag::FieldAccess;
                     inst.a = lowerExpression(ast, value.data.field_access.base);
-                    inst.name =
-                        m_cir.internString(text(ast, value.data.field_access.field));
-                    inst.type_ref = typeOf(inst.a);
+                    const std::string member_name =
+                        text(ast, value.data.field_access.field);
+                    inst.name = m_cir.internString(member_name);
+                    inst.type_ref = fieldType(typeOf(inst.a), member_name);
                     return addInstruction(inst, span);
                 }
                 case Node::Tag::IndexExpr:
@@ -868,8 +995,20 @@ namespace cora::frontend
                         const Node type =
                             ast.node(value.data.struct_init.type);
                         if (type.tag == Node::Tag::Identifier)
+                        {
                             inst.name = m_cir.internString(
                                 text(ast, type.main_token));
+                            inst.type_ref = internNamed(
+                                text(ast, type.main_token));
+                        }
+                    }
+                    else if (m_current_body->return_type != cir::TNull)
+                    {
+                        inst.type_ref = m_current_body->return_type;
+                        if (inst.type_ref < m_cir.types.size() &&
+                            m_cir.types[inst.type_ref].kind ==
+                                cir::TypeRefKind::Named)
+                            inst.name = m_cir.types[inst.type_ref].name;
                     }
                     inst.extra = m_current_body->addList(fields);
                     inst.extra_count =

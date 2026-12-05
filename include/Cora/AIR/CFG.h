@@ -28,9 +28,12 @@ namespace cora::air
         ConstInt,
         ConstFloat,
         ConstBool,
+        ConstString,
         Unary,
         Binary,
         Call,
+        StructInit,
+        FieldAccess,
         Return,
         Branch,
         CondBranch,
@@ -52,6 +55,7 @@ namespace cora::air
         std::int64_t int_value = 0;
         double float_value = 0.0;
         bool bool_value = false;
+        std::string string_value;
 
         std::string callee;
         std::vector<std::uint32_t> args;

@@ -108,10 +108,16 @@ namespace cora::codegen
                     return "ptr";
                 if (name.size() == 1 && name[0] >= 'A' && name[0] <= 'Z')
                     return "i64";
+                for (const cir::Body &body : module.bodies)
+                {
+                    if (!body.is_function && !body.is_type_alias &&
+                        body.name == name)
+                        return "%struct." + sanitize(name, "cora_type");
+                }
                 return "i64";
             }
             case cir::TypeRefKind::Pointer:
-                return llvmType(module, info.element) + "*";
+                return "ptr";
             case cir::TypeRefKind::Array:
                 return "[" + std::to_string(info.length) + " x " +
                        llvmType(module, info.element) + "]";
@@ -119,6 +125,30 @@ namespace cora::codegen
                 return "ptr";
             }
             return "i64";
+        }
+
+        [[nodiscard]] std::uint32_t structFieldIndex(
+            const cir::CIR &module, cir::TIndex type,
+            std::string_view field_name)
+        {
+            if (type == cir::TNull || type >= module.types.size())
+                return air::CfgNoValue;
+            const cir::TypeRefInfo &type_info = module.types[type];
+            if (type_info.kind != cir::TypeRefKind::Named)
+                return air::CfgNoValue;
+            const std::string_view name = module.string(type_info.name);
+            for (const cir::Body &body : module.bodies)
+            {
+                if (body.is_function || body.is_type_alias ||
+                    body.name != name)
+                    continue;
+                for (std::size_t index = 0; index < body.fields.size(); ++index)
+                {
+                    if (module.string(body.fields[index].name) == field_name)
+                        return static_cast<std::uint32_t>(index);
+                }
+            }
+            return air::CfgNoValue;
         }
 
         [[nodiscard]] std::string llvmReturnType(const cir::CIR &module,
@@ -146,18 +176,26 @@ namespace cora::codegen
             comparison = false;
             switch (tag)
             {
-            case Token::Tag::T_PLUS: return is_float ? "fadd" : "add";
-            case Token::Tag::T_MINUS: return is_float ? "fsub" : "sub";
-            case Token::Tag::T_MUL: return is_float ? "fmul" : "mul";
+            case Token::Tag::T_PLUS:
+                return is_float ? "fadd" : "add";
+            case Token::Tag::T_MINUS:
+                return is_float ? "fsub" : "sub";
+            case Token::Tag::T_MUL:
+                return is_float ? "fmul" : "mul";
             case Token::Tag::T_DIV:
                 return is_float ? "fdiv" : (is_unsigned ? "udiv" : "sdiv");
             case Token::Tag::T_MOD:
                 return is_float ? "frem" : (is_unsigned ? "urem" : "srem");
-            case Token::Tag::T_BITAND: return "and";
-            case Token::Tag::T_BITOR: return "or";
-            case Token::Tag::T_XOR: return "xor";
-            case Token::Tag::T_SHL: return "shl";
-            case Token::Tag::T_SHR: return is_unsigned ? "lshr" : "ashr";
+            case Token::Tag::T_BITAND:
+                return "and";
+            case Token::Tag::T_BITOR:
+                return "or";
+            case Token::Tag::T_XOR:
+                return "xor";
+            case Token::Tag::T_SHL:
+                return "shl";
+            case Token::Tag::T_SHR:
+                return is_unsigned ? "lshr" : "ashr";
             case Token::Tag::T_EQ:
                 comparison = true;
                 return is_float ? "fcmp oeq" : "icmp eq";
@@ -176,9 +214,12 @@ namespace cora::codegen
             case Token::Tag::T_GTEQ:
                 comparison = true;
                 return is_float ? "fcmp oge" : (is_unsigned ? "icmp uge" : "icmp sge");
-            case Token::Tag::T_ANDAND: return "and";
-            case Token::Tag::T_OROR: return "or";
-            default: return "add";
+            case Token::Tag::T_ANDAND:
+                return "and";
+            case Token::Tag::T_OROR:
+                return "or";
+            default:
+                return "add";
             }
         }
     } // namespace
@@ -186,14 +227,76 @@ namespace cora::codegen
     std::string LLVMBackend::generate(const cir::CIR &module,
                                       const air::CfgModule &cfg) const
     {
+        std::vector<std::string> strings;
+        std::unordered_map<std::string, std::size_t> string_indices;
+        for (const air::CfgFunction &function : cfg.functions)
+        {
+            for (const air::CfgInstruction &instruction : function.instructions)
+            {
+                if (instruction.op != air::CfgOp::ConstString)
+                    continue;
+                const auto inserted = string_indices.emplace(
+                    instruction.string_value, strings.size());
+                if (inserted.second)
+                    strings.push_back(instruction.string_value);
+            }
+        }
+
         std::ostringstream out;
         out << "; Generated by the Cora compiler from verified CFG AIR\n";
         if (!cfg.module_id.empty())
             out << "; module: " << cfg.module_id << "\n";
         out << "source_filename = \"cora\"\n\n";
 
+        for (const cir::Body &body : module.bodies)
+        {
+            if (body.is_function || body.is_type_alias || body.fields.empty())
+                continue;
+            out << "%struct." << sanitize(body.name, "cora_type")
+                << " = type { ";
+            for (std::size_t index = 0; index < body.fields.size(); ++index)
+            {
+                if (index != 0)
+                    out << ", ";
+                out << llvmType(module, body.fields[index].type_ref);
+            }
+            out << " }\n";
+        }
+        for (std::size_t index = 0; index < strings.size(); ++index)
+        {
+            std::ostringstream encoded;
+            encoded << std::uppercase << std::hex;
+            for (const unsigned char character : strings[index])
+                encoded << '\\' << std::setw(2) << std::setfill('0')
+                        << static_cast<unsigned>(character);
+            encoded << "\\00";
+            out << "@.str." << index << " = private unnamed_addr constant ["
+                << strings[index].size() + 1 << " x i8] c\""
+                << encoded.str() << "\", align 1\n";
+        }
+        out << "\n";
+
+        for (const cir::Body &body : module.bodies)
+        {
+            if (!body.is_function || !body.is_extern)
+                continue;
+            out << "declare " << llvmReturnType(module, body.return_type) << " @"
+                << sanitize(body.name, "cora_function") << "(";
+            for (std::size_t index = 0; index < body.params.size(); ++index)
+            {
+                if (index != 0)
+                    out << ", ";
+                out << llvmType(module, body.params[index].type_ref);
+            }
+            out << ")\n";
+        }
+        out << "\n";
+
         for (const air::CfgFunction &function : cfg.functions)
         {
+            if (function.body < module.bodies.size() &&
+                module.bodies[function.body].is_extern)
+                continue;
             const std::string name =
                 sanitize(function.name, "cora_function");
             const std::string result_type =
@@ -256,6 +359,20 @@ namespace cora::codegen
                             instruction.bool_value ? "true" : "false";
                         value_types[instruction.result] = instruction.type;
                         break;
+                    case air::CfgOp::ConstString:
+                    {
+                        const std::size_t string_index =
+                            string_indices.at(instruction.string_value);
+                        const std::size_t string_size =
+                            instruction.string_value.size() + 1;
+                        out << "  " << value_name
+                            << " = getelementptr inbounds [" << string_size
+                            << " x i8], ptr @.str." << string_index
+                            << ", i64 0, i64 0\n";
+                        values[instruction.result] = value_name;
+                        value_types[instruction.result] = instruction.type;
+                        break;
+                    }
                     case air::CfgOp::Unary:
                     {
                         const std::string operand =
@@ -367,6 +484,68 @@ namespace cora::codegen
                             values[instruction.result] = value_name;
                             value_types[instruction.result] = instruction.type;
                         }
+                        break;
+                    }
+                    case air::CfgOp::StructInit:
+                    {
+                        const std::string type =
+                            llvmType(module, instruction.type);
+                        if (instruction.args.empty())
+                        {
+                            values[instruction.result] = "zeroinitializer";
+                            value_types[instruction.result] = instruction.type;
+                            break;
+                        }
+                        std::string aggregate = "zeroinitializer";
+                        for (std::size_t index = 0;
+                             index < instruction.args.size(); ++index)
+                        {
+                            const std::uint32_t argument =
+                                instruction.args[index];
+                            const auto found = value_types.find(argument);
+                            const cir::TIndex argument_type =
+                                found != value_types.end() ? found->second
+                                                           : cir::TNull;
+                            const std::string destination =
+                                index + 1 == instruction.args.size()
+                                    ? value_name
+                                    : value_name + "." +
+                                          std::to_string(index);
+                            out << "  " << destination << " = insertvalue "
+                                << type << " " << aggregate << ", "
+                                << llvmType(module, argument_type) << " "
+                                << (values.count(argument) != 0
+                                        ? values[argument]
+                                        : "0")
+                                << ", " << index << "\n";
+                            aggregate = destination;
+                        }
+                        values[instruction.result] = value_name;
+                        value_types[instruction.result] = instruction.type;
+                        break;
+                    }
+                    case air::CfgOp::FieldAccess:
+                    {
+                        const auto found = value_types.find(instruction.lhs);
+                        const cir::TIndex aggregate_type =
+                            found != value_types.end() ? found->second
+                                                       : cir::TNull;
+                        const std::uint32_t field_index = structFieldIndex(
+                            module, aggregate_type, instruction.callee);
+                        if (field_index == air::CfgNoValue)
+                        {
+                            values[instruction.result] = "0";
+                            value_types[instruction.result] = instruction.type;
+                            break;
+                        }
+                        out << "  " << value_name << " = extractvalue "
+                            << llvmType(module, aggregate_type) << " "
+                            << (values.count(instruction.lhs) != 0
+                                    ? values[instruction.lhs]
+                                    : "zeroinitializer")
+                            << ", " << field_index << "\n";
+                        values[instruction.result] = value_name;
+                        value_types[instruction.result] = instruction.type;
                         break;
                     }
                     case air::CfgOp::Return:

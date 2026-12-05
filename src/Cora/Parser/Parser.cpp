@@ -1,7 +1,6 @@
-#include <Cora/Parser/Parser.h>
-
 #include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Lexer/TokenNames.h>
+#include <Cora/Parser/Parser.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -2003,6 +2002,7 @@ namespace cora::parser
             }
             case Tag::T_DOT:
             case Tag::T_ARROW:
+            case Tag::T_COLONCOLON:
             {
                 (void)advance();
                 Node::TIndex field = Node::TNull;
