@@ -2,8 +2,8 @@
 #define CORA_SEMA_SEMA_H
 
 #include <Cora/CIR/CIR.h>
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Sema/BorrowChecker.h>
 #include <Cora/Sema/SymbolTable.h>
 #include <Cora/Sema/Types.h>

@@ -1,9 +1,10 @@
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Lexer/TokenNames.h>
-#include <Cora/Diag/DiagnosticCodes.h>
+#include <Cora/Core/DiagnosticCodes.h>
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <system_error>
@@ -208,6 +209,7 @@ namespace cora::lexer
                 if (text == "for") return Token::Tag::T_FOR;
                 if (text == "var" || text == "mut") return Token::Tag::T_VAR;
                 if (text == "let") return Token::Tag::T_LET;
+                if (text == "pub") return Token::Tag::T_EXPORT;
                 break;
             case 4:
                 if (text == "else") return Token::Tag::T_ELSE;
@@ -276,7 +278,7 @@ namespace cora::lexer
         for (;;)
         {
             const Token token = next();
-            stream.push(token);
+            stream.push(token, m_tokenFlag, m_tokenValue);
             if (token.tag == Token::Tag::T_EOF)
             {
                 break;
@@ -441,6 +443,8 @@ namespace cora::lexer
                 eof.tag = Token::Tag::T_EOF;
                 eof.loc.start = m_offset;
                 eof.loc.end = m_offset;
+                m_tokenFlag = 0;
+                m_tokenValue = 0;
                 return eof;
             }
 
@@ -467,6 +471,8 @@ namespace cora::lexer
                 }
             }
 
+            m_tokenFlag = flag;
+            m_tokenValue = 0;
             Token token{};
             if (is_identifier_start(m_source, m_offset))
             {
@@ -540,8 +546,8 @@ namespace cora::lexer
         token.tag = keyword_tag(text);
         token.loc.start = start;
         token.loc.end = m_offset;
-        token.flag = flag;
-        token.interned_id = interned;
+        m_tokenFlag = flag;
+        m_tokenValue = interned;
         return token;
     }
 
@@ -557,7 +563,8 @@ namespace cora::lexer
             token.tag = tag;
             token.loc.start = start;
             token.loc.end = start + length;
-            token.flag = flag;
+            m_tokenFlag = flag;
+            m_tokenValue = 0;
             m_offset = start + length;
             return token;
         };
@@ -782,7 +789,7 @@ namespace cora::lexer
         token.tag = is_float ? Token::Tag::T_FLTLIT : Token::Tag::T_INTLIT;
         token.loc.start = start;
         token.loc.end = m_offset;
-        token.flag = flag;
+        m_tokenFlag = flag;
 
         if (is_float)
         {
@@ -816,7 +823,11 @@ namespace cora::lexer
                                        exponent[1] == '-';
                 value = underflow ? 0.0 : std::numeric_limits<double>::infinity();
             }
-            token.float_val = value;
+            std::uint64_t bits = 0;
+            static_assert(sizeof(bits) == sizeof(value),
+                          "float payload must fit the token value column");
+            std::memcpy(&bits, &value, sizeof(bits));
+            m_tokenValue = bits;
             return token;
         }
 
@@ -843,7 +854,7 @@ namespace cora::lexer
             value = value * static_cast<std::uint64_t>(base) +
                     static_cast<std::uint64_t>(digit);
         }
-        token.int_val = value;
+        m_tokenValue = value;
         return token;
     }
 
@@ -1016,8 +1027,8 @@ namespace cora::lexer
         token.tag = Token::Tag::T_STRLIT;
         token.loc.start = start;
         token.loc.end = m_offset;
-        token.flag = flag;
-        token.interned_id = m_interner.intern(decoded);
+        m_tokenFlag = flag;
+        m_tokenValue = m_interner.intern(decoded);
         return token;
     }
 
@@ -1094,8 +1105,8 @@ namespace cora::lexer
         token.tag = Token::Tag::T_CHARLIT;
         token.loc.start = start;
         token.loc.end = m_offset;
-        token.flag = flag;
-        token.int_val = code_point;
+        m_tokenFlag = flag;
+        m_tokenValue = code_point;
         return token;
     }
 
@@ -1230,7 +1241,7 @@ namespace cora::lexer
             const bool candidate =
                 !full_tail &&
                 token.loc.start >= desired_fence &&
-                (token.flag & TOKEN_AT_LINE_START) != 0;
+                (m_tokenFlag & TOKEN_AT_LINE_START) != 0;
             if (candidate)
             {
                 const std::int64_t delta = static_cast<std::int64_t>(new_size) -
@@ -1255,7 +1266,7 @@ namespace cora::lexer
                     // The flag was computed by the live scan over the new
                     // source, so it is valid even if the edit changed the
                     // trivia before this token.
-                    fence_flag = token.flag;
+                    fence_flag = m_tokenFlag;
                     break;
                 }
                 // The old stream cannot be resynchronized at this fence
@@ -1267,7 +1278,7 @@ namespace cora::lexer
             (void)m_scratch.allocate(token.tag,
                                      static_cast<std::uint32_t>(token.loc.start),
                                      static_cast<std::uint32_t>(token.loc.end),
-                                     token.flag, TokenPool::value_bits(token));
+                                     m_tokenFlag, m_tokenValue);
         }
 
         if (full_tail)
@@ -1282,7 +1293,8 @@ namespace cora::lexer
             m_suffix.reserve(content_count - old_fence);
             for (std::size_t index = old_fence; index < content_count; ++index)
             {
-                m_suffix.push_back(stream.token(index));
+                m_suffix.emplace_back(stream.token(index), stream.flag(index),
+                                      stream.value(index));
             }
         }
 
@@ -1295,8 +1307,9 @@ namespace cora::lexer
         const std::int64_t delta = static_cast<std::int64_t>(new_size) -
                                    static_cast<std::int64_t>(old_size);
         bool first_suffix = true;
-        for (Token token : m_suffix)
+        for (SuffixToken &suffix : m_suffix)
         {
+            Token token = suffix.token;
             const std::int64_t shifted_start =
                 static_cast<std::int64_t>(token.loc.start) + delta;
             const std::int64_t shifted_end =
@@ -1313,18 +1326,17 @@ namespace cora::lexer
             }
             if (first_suffix)
             {
-                token.flag = fence_flag;
+                suffix.flag = fence_flag;
                 first_suffix = false;
             }
-            stream.push(token);
+            stream.push(token, suffix.flag, suffix.value);
         }
 
         Token eof{};
         eof.tag = Token::Tag::T_EOF;
         eof.loc.start = new_size;
         eof.loc.end = new_size;
-        eof.flag = 0;
-        stream.push(eof);
+        stream.push(eof, 0, 0);
         (void)stream.reset(0);
 
         m_offset = m_limit;

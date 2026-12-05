@@ -1,4 +1,4 @@
-#include <Cora/Diag/DiagnosticEmitter.h>
+#include <Cora/Core/DiagnosticEmitter.h>
 
 #include <algorithm>
 #include <cstdint>

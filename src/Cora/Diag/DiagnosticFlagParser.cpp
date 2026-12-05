@@ -1,4 +1,4 @@
-#include <Cora/Diag/DiagnosticFlagParser.h>
+#include <Cora/Core/DiagnosticFlagParser.h>
 
 #include <algorithm>
 #include <charconv>

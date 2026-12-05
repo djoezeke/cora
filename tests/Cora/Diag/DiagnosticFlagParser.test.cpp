@@ -1,7 +1,7 @@
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEmitter.h>
-#include <Cora/Diag/DiagnosticEngine.h>
-#include <Cora/Diag/DiagnosticFlagParser.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEmitter.h>
+#include <Cora/Core/DiagnosticEngine.h>
+#include <Cora/Core/DiagnosticFlagParser.h>
 
 #include <catch2/catch_test_macros.hpp>
 

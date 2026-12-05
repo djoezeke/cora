@@ -7,7 +7,7 @@
 #define CORA_CIR_CIR_H
 
 #include <Cora/CIR/Inst.h>
-#include <Cora/Core/Digest.h>
+#include <Cora/Support/Digest.h>
 
 #include <cstddef>
 #include <cstdint>

@@ -1,7 +1,7 @@
 #ifndef CORA_CORE_SHA256_H
 #define CORA_CORE_SHA256_H
 
-#include <Cora/Core/Digest.h>
+#include <Cora/Support/Digest.h>
 
 #include <cstddef>
 #include <cstdint>

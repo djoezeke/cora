@@ -1,7 +1,7 @@
 #ifndef CORA_LEXER_TOKENSTREAM_H
 #define CORA_LEXER_TOKENSTREAM_H
 
-#include <Cora/Core/SourceLocation.h>
+#include <Cora/Support/SourceLocation.h>
 #include <Cora/Lexer/Interner.h>
 #include <Cora/Lexer/Token.h>
 #include <Cora/Lexer/TokenPool.h>
@@ -52,11 +52,12 @@ namespace cora::lexer
             }
         }
 
-        void push(const Token &token)
+        void push(const Token &token, std::uint8_t flag = 0,
+                  std::uint64_t value = 0)
         {
             m_pool.allocate(token.tag, static_cast<std::uint32_t>(token.loc.start),
-                            static_cast<std::uint32_t>(token.loc.end), token.flag,
-                            TokenPool::value_bits(token));
+                            static_cast<std::uint32_t>(token.loc.end), flag,
+                            value);
         }
 
         void push(Token::Tag tag, std::uint32_t start, std::uint32_t end,

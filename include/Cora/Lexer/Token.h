@@ -91,16 +91,12 @@
     F(T_NULLLIT, "null")      \
     F(T_TBOOL, "bool")
 
-#define TOKENS_ERRORS       \
-    F(T_IMPORT, "")     \
-    F(T_STRUCT, "")     \
-    F(T_ENUM, "")         \
-    F(T_LET, "let")           
-
 namespace cora
 {
 
-    // Token Flags
+    // Token flags. Values are stored in the token pool's flag column rather
+    // than in the token itself, keeping `Token` a compact (tag, location)
+    // value as required by the frontend design.
 #define TOKEN_AT_LINE_START (1u << 0)
 
     struct Token
@@ -115,11 +111,6 @@ namespace cora
             KEYWORD_START,
             TOKENS_KEYWORDS
             KEYWORD_END,
-
-            ERROR_START,
-            TOKENS_ERRORS
-            ERROR_END,
-
 
             PUNCT_START,
             TOKENS_PUNCT
@@ -137,9 +128,8 @@ namespace cora
             std::size_t end;
         };
 
-        Tag tag;
-        Loc loc;
-
+        Tag tag = Tag::T_EOF;
+        Loc loc{0, 0};
     };
 
 } // namespace cora

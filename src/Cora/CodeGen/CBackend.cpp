@@ -242,6 +242,38 @@ namespace cora::codegen
                 out << "    ";
         }
 
+        [[nodiscard]] bool endsWithReturn(const cir::CIR &module,
+                                          const cir::Body &body,
+                                          const AirList &instructions,
+                                          cir::IIndex index)
+        {
+            const air::AIRInstruction *value =
+                findInstruction(instructions, index);
+            if (value == nullptr)
+                return false;
+            switch (value->tag)
+            {
+            case cir::Tag::Return:
+                return true;
+            case cir::Tag::Block:
+            case cir::Tag::FnDecl:
+            {
+                const cir::ListView children =
+                    module.extraList(body, value->extra, value->extra_count);
+                if (children.empty())
+                    return false;
+                return endsWithReturn(module, body, instructions,
+                                      children[children.count - 1]);
+            }
+            case cir::Tag::If:
+                return value->c != cir::INull &&
+                       endsWithReturn(module, body, instructions, value->b) &&
+                       endsWithReturn(module, body, instructions, value->c);
+            default:
+                return false;
+            }
+        }
+
         void emitStatement(std::ostream &out, const cir::CIR &module,
                            const cir::Body &body, const AirList &instructions,
                            cir::IIndex index, unsigned indent)
@@ -414,7 +446,13 @@ namespace cora::codegen
                     function.instruction_count);
             for (const cir::IIndex root : body.roots)
                 emitStatement(out, module, body, function_instructions, root, 1);
-            out << "    return 0;\n}\n\n";
+            const bool guaranteed_return =
+                !body.roots.empty() &&
+                endsWithReturn(module, body, function_instructions,
+                               body.roots.back());
+            if (!guaranteed_return)
+                out << "    return 0;\n";
+            out << "}\n\n";
         }
         if (!emitted_main)
             out << "int main(void) { return 0; }\n";

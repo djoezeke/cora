@@ -1,4 +1,4 @@
-#include <Cora/Diag/Diagnostic.h>
+#include <Cora/Core/Diagnostic.h>
 
 #include <utility>
 #include <string>

@@ -2,8 +2,8 @@
 #define CORA_AST_AST_H
 
 #include <Cora/AST/Node.h>
-#include <Cora/Core/SourceLocation.h>
-#include <Cora/Diag/DiagnosticCodes.h>
+#include <Cora/Support/SourceLocation.h>
+#include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Lexer/Token.h>
 #include <Cora/Lexer/TokenPool.h>
 
@@ -278,6 +278,10 @@ namespace cora::ast
         }
         void dump(std::ostream &out) const;
         [[nodiscard]] bool validate(std::string *error = nullptr) const;
+
+    private:
+        /// Reserve node index 0 (`NNull`) before the first real node.
+        void ensureNodeSentinel();
     };
 
 } // namespace cora::ast

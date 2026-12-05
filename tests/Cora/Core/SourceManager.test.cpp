@@ -1,4 +1,4 @@
-#include <Cora/Core/SourceManager.h>
+#include <Cora/Support/SourceManager.h>
 
 #include <catch2/catch_test_macros.hpp>
 

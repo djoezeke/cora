@@ -1,6 +1,6 @@
 #include <Cora/CIR/CIR.h>
 
-#include <Cora/Core/SHA256.h>
+#include <Cora/Support/SHA256.h>
 
 #include <charconv>
 #include <iomanip>

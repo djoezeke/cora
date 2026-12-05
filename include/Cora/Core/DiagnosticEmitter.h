@@ -1,8 +1,8 @@
 #ifndef CORA_DIAGNOSTIC_EMITTER_H
 #define CORA_DIAGNOSTIC_EMITTER_H
 
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/Diagnostic.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/Diagnostic.h>
 
 #include <cstddef>
 #include <functional>

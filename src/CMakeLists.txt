@@ -74,13 +74,35 @@ else()
     target_compile_options(CoraParser PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# Third-party TOML parser used by the driver for cora.toml manifests.
+add_library(CoraMytoml STATIC
+    ${PROJECT_SOURCE_DIR}/deps/mytoml/src/mytoml.cpp
+)
+
+target_include_directories(CoraMytoml
+    SYSTEM PUBLIC
+        ${PROJECT_SOURCE_DIR}/deps/mytoml/include
+)
+
+target_compile_features(CoraMytoml PUBLIC cxx_std_17)
+
+if (MSVC)
+    target_compile_options(CoraMytoml PRIVATE /W0)
+else()
+    target_compile_options(CoraMytoml PRIVATE -w)
+endif()
+
 set(CORA_LIBRARY_SOURCES
     Cora/AIR/AIR.cpp
+    Cora/AIR/CFG.cpp
     Cora/CIR/CIR.cpp
     Cora/CodeGen/CBackend.cpp
+    Cora/CodeGen/LLVMBackend.cpp
     Cora/Core/Digest.cpp
     Cora/Core/SHA256.cpp
     Cora/Driver/Driver.cpp
+    Cora/Driver/Manifest.cpp
+    Cora/Frontend/Lower.cpp
     # Cora/Frontend/Frontend.cpp
     Cora/Sema/BorrowChecker.cpp
     Cora/Sema/ComptimeEvaluator.cpp
@@ -100,8 +122,12 @@ target_include_directories(Cora
         ${PROJECT_SOURCE_DIR}/include
 )
 
+target_include_directories(Cora SYSTEM PRIVATE
+    ${PROJECT_SOURCE_DIR}/deps/argparse
+)
+
 target_compile_features(Cora PUBLIC cxx_std_17)
-target_link_libraries(Cora PUBLIC CoraParser CoraDiag CoraLexer)
+target_link_libraries(Cora PUBLIC CoraParser CoraDiag CoraLexer CoraMytoml)
 
 if (MSVC)
     target_compile_options(Cora PRIVATE /W4 /permissive-)

@@ -200,6 +200,19 @@ namespace cora::ast
         extra_data.push_back(Node::ENull);
     }
 
+    void AST::ensureNodeSentinel()
+    {
+        if (!nodes.empty())
+        {
+            return;
+        }
+        // Node index 0 is `NNull`. Reserve it with a sentinel the first time a
+        // real node is added so indices never collide with "no node".
+        (void)nodes.add(Node::Tag::Malformed, Node::TNull, Node::Data{});
+        node_first_token.push_back(Node::TNull);
+        node_last_token.push_back(Node::TNull);
+    }
+
     void AST::clear()
     {
         nodes.clear();
@@ -241,6 +254,7 @@ namespace cora::ast
     AST::NIndex AST::addNode(Tag tag, TIndex main_token, const Node::Data &data,
                              TIndex first_token, TIndex last_token)
     {
+        ensureNodeSentinel();
         const NIndex index = nodes.add(tag, main_token, data);
         node_first_token.push_back(first_token);
         node_last_token.push_back(last_token);
@@ -448,6 +462,7 @@ namespace cora::ast
         const std::size_t extra_end =
             std::min<std::size_t>(decl.extra_end, src.extra_data.size());
 
+        ensureNodeSentinel();
         const NIndex node_base = static_cast<NIndex>(nodes.size());
         const EIndex extra_base = static_cast<EIndex>(extra_data.size());
         const std::int64_t node_delta =
@@ -476,11 +491,9 @@ namespace cora::ast
                     shiftToken(data.field_access.field, token_delta);
             }
 
-            (void)nodes.add(tag, main_token, data);
-            node_first_token.push_back(shiftToken(src.node_first_token[index],
-                                                  token_delta));
-            node_last_token.push_back(shiftToken(src.node_last_token[index],
-                                                 token_delta));
+            (void)addNode(tag, main_token, data,
+                          shiftToken(src.node_first_token[index], token_delta),
+                          shiftToken(src.node_last_token[index], token_delta));
         }
 
         if (extra_begin < extra_end)
@@ -545,7 +558,12 @@ namespace cora::ast
             << " tokens=" << tokens.size() << " decls=" << decls.size()
             << " errors=" << errors.size() << '\n';
 
-        for (std::size_t index = 0; index < nodes.size(); ++index)
+        const std::size_t first_node =
+            (nodes.size() > 0 && nodes.tag(0) == Node::Tag::Malformed &&
+             nodes.mainToken(0) == Node::TNull)
+                ? 1
+                : 0;
+        for (std::size_t index = first_node; index < nodes.size(); ++index)
         {
             const Node current = nodes[static_cast<NIndex>(index)];
             out << '[' << index << "] " << tagName(current.tag)

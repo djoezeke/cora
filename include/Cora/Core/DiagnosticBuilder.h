@@ -1,7 +1,7 @@
 #ifndef CORA_DIAGNOSTIC_BUILDER_H
 #define CORA_DIAGNOSTIC_BUILDER_H
 
-#include <Cora/Diag/Diagnostic.h>
+#include <Cora/Core/Diagnostic.h>
 
 #include <string>
 #include <string_view>

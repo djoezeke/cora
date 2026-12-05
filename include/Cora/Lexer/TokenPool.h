@@ -122,38 +122,18 @@ namespace cora::lexer
             return m_ends;
         }
 
-        /// Reconstruct a value token from the columnar storage.
+        /// Reconstruct a token from the columnar storage.
+        ///
+        /// Token values (interned identifier ids, integer payloads and raw
+        /// float bits) stay in the `value` column; callers that need literal
+        /// payloads read `value(index)` directly.
         [[nodiscard]] Token token(index_type index) const noexcept
         {
             Token result{};
             result.tag = m_tags[index];
             result.loc.start = m_starts[index];
             result.loc.end = m_ends[index];
-            result.flag = m_flags[index];
-            if (result.tag == Token::Tag::T_FLTLIT)
-            {
-                const std::uint64_t bits = m_values[index];
-                std::memcpy(&result.float_val, &bits, sizeof(result.float_val));
-            }
-            else
-            {
-                result.int_val = m_values[index];
-            }
             return result;
-        }
-
-        static std::uint64_t value_bits(const Token &token) noexcept
-        {
-            std::uint64_t bits = 0;
-            if (token.tag == Token::Tag::T_FLTLIT)
-            {
-                std::memcpy(&bits, &token.float_val, sizeof(bits));
-            }
-            else
-            {
-                bits = token.int_val;
-            }
-            return bits;
         }
 
     private:

@@ -1,4 +1,4 @@
-#include <Cora/Core/SHA256.h>
+#include <Cora/Support/SHA256.h>
 
 #include <algorithm>
 #include <cstring>

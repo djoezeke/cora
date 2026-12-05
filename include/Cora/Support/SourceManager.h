@@ -1,7 +1,7 @@
 #ifndef CORA_CORE_SOURCEMANAGER_H
 #define CORA_CORE_SOURCEMANAGER_H
 
-#include <Cora/Core/SourceFile.h>
+#include <Cora/Support/SourceFile.h>
 
 #include <fstream>
 #include <memory>

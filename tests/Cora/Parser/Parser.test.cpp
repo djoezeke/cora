@@ -1,5 +1,5 @@
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Parser/Parser.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -70,4 +70,23 @@ TEST_CASE("Parsing syntax fixture produces no errors", "[parser][syntax]")
     INFO("parser errors:\n" << failures.str());
     INFO("nodes: " << ast.nodes.size() << " decls: " << ast.decls.size());
     REQUIRE(ast.errors.empty());
+}
+
+TEST_CASE("Leading import declaration is retained in the AST root",
+          "[parser][import]")
+{
+    Fixture fixture;
+    const cora::ast::AST &ast = fixture.parse(
+        "import \"calc\";\n\npub func main() -> u32 { return 0; }\n",
+        "main.cora");
+    REQUIRE(ast.errors.empty());
+    REQUIRE(ast.root != cora::ast::Node::NNull);
+
+    const auto &root = ast.data(ast.root);
+    const cora::ast::IndexList declarations =
+        ast.extra(root.extra_data.at, root.extra_data.count);
+    REQUIRE(declarations.count == 2);
+    REQUIRE(ast.tag(declarations[0]) == cora::ast::Node::Tag::ImportDecl);
+    REQUIRE(ast.tag(declarations[1]) == cora::ast::Node::Tag::FnDecl);
+    REQUIRE(ast.tokenText(ast.mainToken(declarations[0])) == "\"calc\"");
 }

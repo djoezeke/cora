@@ -1,7 +1,8 @@
 #ifndef CORA_LEXER_LEXER_H
 #define CORA_LEXER_LEXER_H
 
-#include <Cora/Core/SourceManager.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Config.h>
 #include <Cora/Lexer/Interner.h>
 #include <Cora/Lexer/Token.h>
@@ -93,18 +94,36 @@ namespace cora::lexer
         }
 
     private:
+        struct SuffixToken
+        {
+            Token token{};
+            std::uint8_t flag = 0;
+            std::uint64_t value = 0;
+
+            SuffixToken() = default;
+            SuffixToken(Token token, std::uint8_t flag, std::uint64_t value)
+                : token(token), flag(flag), value(value)
+            {
+            }
+        };
+
         Config m_config;
         DiagnosticEngine &m_DE;
 
         std::string m_source;
         StringInterner m_interner;
         TokenPool m_scratch;
-        std::vector<Token> m_suffix;
+        std::vector<SuffixToken> m_suffix;
 
         std::uint32_t m_fileId = INVALID_FILE_ID;
         std::uint32_t m_offset = 0;
         std::uint32_t m_limit = 0;
         bool m_at_line_start = true;
+        // Metadata for the token most recently produced by scan_token(). The
+        // compact Token value carries only tag + location; literal payloads
+        // and line-start flags live in the token pool columns.
+        std::uint8_t m_tokenFlag = 0;
+        std::uint64_t m_tokenValue = 0;
     };
 
 } // namespace cora::lexer

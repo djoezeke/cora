@@ -1,7 +1,7 @@
 #ifndef CORA_CACHE_CIRCACHE_H
 #define CORA_CACHE_CIRCACHE_H
 
-#include <Cora/Cache/ContentAddressedStorage.h>
+#include <Cora/Support/ContentAddressedStorage.h>
 #include <Cora/CIR/CIR.h>
 
 #include <filesystem>

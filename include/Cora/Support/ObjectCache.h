@@ -1,7 +1,7 @@
 #ifndef CORA_CACHE_OBJECTCACHE_H
 #define CORA_CACHE_OBJECTCACHE_H
 
-#include <Cora/Cache/ContentAddressedStorage.h>
+#include <Cora/Support/ContentAddressedStorage.h>
 #include <Cora/CodeGen/ObjectInput.h>
 
 #include <filesystem>

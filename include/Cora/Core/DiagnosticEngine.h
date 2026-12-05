@@ -1,9 +1,9 @@
 #ifndef CORA_DIAGNOSTIC_ENGINE_H
 #define CORA_DIAGNOSTIC_ENGINE_H
 
-#include <Cora/Diag/Diagnostic.h>
-#include <Cora/Diag/DiagnosticBuilder.h>
-#include <Cora/Diag/DiagnosticConfig.h>
+#include <Cora/Core/Diagnostic.h>
+#include <Cora/Core/DiagnosticBuilder.h>
+#include <Cora/Core/DiagnosticConfig.h>
 
 #include <atomic>
 #include <cstddef>

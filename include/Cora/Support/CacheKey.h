@@ -1,7 +1,7 @@
 #ifndef CORA_CACHE_CACHEKEY_H
 #define CORA_CACHE_CACHEKEY_H
 
-#include <Cora/Core/Digest.h>
+#include <Cora/Support/Digest.h>
 
 namespace cora::cache
 {

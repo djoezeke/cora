@@ -1,7 +1,7 @@
 #ifndef CORA_CORE_SOURCEFILE_H
 #define CORA_CORE_SOURCEFILE_H
 
-#include <Cora/Core/SourceLocation.h>
+#include <Cora/Support/SourceLocation.h>
 
 #include <algorithm>
 #include <cstddef>

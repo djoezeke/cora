@@ -14,10 +14,7 @@ TEST_CASE("Token is a compact trivially copyable DOD value", "[lexer][token]")
     static_assert(std::is_standard_layout_v<Token>);
     static_assert(offsetof(Token, tag) == 0);
     static_assert(offsetof(Token, loc) % alignof(std::size_t) == 0);
-    static_assert(offsetof(Token, flag) ==
-                  offsetof(Token, loc) + 2 * sizeof(std::size_t));
-    static_assert(offsetof(Token, int_val) >=
-                  offsetof(Token, flag) + sizeof(std::uint8_t));
+    static_assert(sizeof(Token) <= 24);
     static_assert(sizeof(Token) % alignof(Token) == 0);
 }
 

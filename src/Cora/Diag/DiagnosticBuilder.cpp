@@ -1,6 +1,6 @@
-#include <Cora/Diag/DiagnosticBuilder.h>
+#include <Cora/Core/DiagnosticBuilder.h>
 
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Core/DiagnosticEngine.h>
 
 #include <utility>
 

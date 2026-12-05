@@ -1,5 +1,5 @@
-#include <Cora/Diag/Diagnostic.h>
-#include <Cora/Diag/DiagnosticCodes.h>
+#include <Cora/Core/Diagnostic.h>
+#include <Cora/Core/DiagnosticCodes.h>
 
 #include <catch2/catch_test_macros.hpp>
 

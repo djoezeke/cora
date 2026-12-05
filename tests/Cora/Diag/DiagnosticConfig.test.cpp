@@ -1,4 +1,4 @@
-#include <Cora/Diag/DiagnosticConfig.h>
+#include <Cora/Core/DiagnosticConfig.h>
 
 #include <catch2/catch_test_macros.hpp>
 

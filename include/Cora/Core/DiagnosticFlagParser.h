@@ -1,7 +1,7 @@
 #ifndef CORA_DIAGNOSTIC_FLAGPARSER_H
 #define CORA_DIAGNOSTIC_FLAGPARSER_H
 
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Core/DiagnosticEngine.h>
 
 #include <string_view>
 

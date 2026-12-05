@@ -1,5 +1,5 @@
-#include <Cora/Core/FileHash.h>
-#include <Cora/Core/SHA256.h>
+#include <Cora/Support/FileHash.h>
+#include <Cora/Support/SHA256.h>
 
 #include <array>
 #include <fstream>

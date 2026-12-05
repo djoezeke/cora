@@ -1,7 +1,7 @@
 #ifndef CORA_CIR_INST_H
 #define CORA_CIR_INST_H
 
-#include <Cora/Core/SourceLocation.h>
+#include <Cora/Support/SourceLocation.h>
 #include <Cora/Lexer/Token.h>
 
 #include <cstddef>

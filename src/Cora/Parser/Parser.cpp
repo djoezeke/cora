@@ -1,6 +1,6 @@
 #include <Cora/Parser/Parser.h>
 
-#include <Cora/Diag/DiagnosticCodes.h>
+#include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Lexer/TokenNames.h>
 
 #include <algorithm>
@@ -596,7 +596,6 @@ namespace cora::parser
         }
         eof.loc.start = offset;
         eof.loc.end = offset;
-        eof.flag = 0;
         return eof;
     }
 
@@ -1144,9 +1143,9 @@ namespace cora::parser
 
     ast::Node::NIndex Parser::parseStructMember()
     {
-        if (check(Tag::T_IDENT) &&
-            (isIdentifierText(cursor(), "pub") ||
-             isIdentifierText(cursor(), "comptime")) &&
+        if ((check(Tag::T_EXPORT) ||
+             (check(Tag::T_IDENT) &&
+              isIdentifierText(cursor(), "comptime"))) &&
             (peekTag(1) == Tag::T_FN || peekTag(1) == Tag::T_STRUCT ||
              peekTag(1) == Tag::T_TYPE))
         {

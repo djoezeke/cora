@@ -1,7 +1,7 @@
 #ifndef CORA_CORE_FILEHASH_H
 #define CORA_CORE_FILEHASH_H
 
-#include <Cora/Core/Digest.h>
+#include <Cora/Support/Digest.h>
 
 #include <filesystem>
 #include <optional>

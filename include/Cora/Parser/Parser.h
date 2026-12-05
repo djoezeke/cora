@@ -2,8 +2,8 @@
 #define CORA_PARSE_PARSER_H
 
 #include <Cora/AST/AST.h>
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Lexer/TokenStream.h>
 #include <Cora/Parser/Config.h>

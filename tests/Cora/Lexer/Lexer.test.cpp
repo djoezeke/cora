@@ -1,5 +1,5 @@
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Lexer/TokenStream.h>
 
@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -66,6 +67,14 @@ namespace
             return stream.size() == 0 ? 0 : stream.size() - 1;
         }
     };
+
+    double bits_to_double(std::uint64_t bits)
+    {
+        double value = 0.0;
+        static_assert(sizeof(value) == sizeof(bits), "double must fit");
+        std::memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
 
     std::vector<Tag> expected(std::initializer_list<Tag> tags)
     {
@@ -165,22 +174,22 @@ TEST_CASE("Lexer decodes numeric and character literals", "[lexer][literals]")
     REQUIRE(tags[15] == Tag::T_CHARLIT);
     REQUIRE(tags[16] == Tag::T_CHARLIT);
 
-    REQUIRE(fixture.stream.token(0).int_val == 0);
-    REQUIRE(fixture.stream.token(1).int_val == 42);
-    REQUIRE(fixture.stream.token(2).int_val == 1000);
-    REQUIRE(fixture.stream.token(3).int_val == 255);
-    REQUIRE(fixture.stream.token(4).int_val == 10);
-    REQUIRE(fixture.stream.token(5).int_val == 493);
+    REQUIRE(fixture.stream.value(0) == 0);
+    REQUIRE(fixture.stream.value(1) == 42);
+    REQUIRE(fixture.stream.value(2) == 1000);
+    REQUIRE(fixture.stream.value(3) == 255);
+    REQUIRE(fixture.stream.value(4) == 10);
+    REQUIRE(fixture.stream.value(5) == 493);
 
-    REQUIRE_THAT(fixture.stream.token(6).float_val,
+    REQUIRE_THAT(bits_to_double(fixture.stream.value(6)),
                  Catch::Matchers::WithinAbs(3.14, 1e-12));
-    REQUIRE_THAT(fixture.stream.token(7).float_val,
+    REQUIRE_THAT(bits_to_double(fixture.stream.value(7)),
                  Catch::Matchers::WithinAbs(0.5, 1e-12));
-    REQUIRE_THAT(fixture.stream.token(8).float_val,
+    REQUIRE_THAT(bits_to_double(fixture.stream.value(8)),
                  Catch::Matchers::WithinRel(6.02e23, 1e-12));
-    REQUIRE_THAT(fixture.stream.token(9).float_val,
+    REQUIRE_THAT(bits_to_double(fixture.stream.value(9)),
                  Catch::Matchers::WithinAbs(0.001, 1e-15));
-    REQUIRE_THAT(fixture.stream.token(10).float_val,
+    REQUIRE_THAT(bits_to_double(fixture.stream.value(10)),
                  Catch::Matchers::WithinAbs(7.0, 1e-12));
 
     const auto string_id = static_cast<std::uint32_t>(fixture.stream.value(11));
@@ -188,19 +197,19 @@ TEST_CASE("Lexer decodes numeric and character literals", "[lexer][literals]")
     const auto clef_id = static_cast<std::uint32_t>(fixture.stream.value(14));
     REQUIRE(fixture.lexer.interner().lookup(clef_id) == "\xF0\x9D\x84\x9E");
 
-    REQUIRE(fixture.stream.token(12).int_val == 'A');
-    REQUIRE(fixture.stream.token(13).int_val == '\n');
-    REQUIRE(fixture.stream.token(15).int_val == 0xE9);
-    REQUIRE(fixture.stream.token(16).int_val == 0x41);
+    REQUIRE(fixture.stream.value(12) == 'A');
+    REQUIRE(fixture.stream.value(13) == '\n');
+    REQUIRE(fixture.stream.value(15) == 0xE9);
+    REQUIRE(fixture.stream.value(16) == 0x41);
 }
 
 TEST_CASE("Lexer saturates out-of-range floating literals", "[lexer][literals]")
 {
     Fixture fixture("1e400 1e-400");
     REQUIRE(fixture.de.error_count() == 0);
-    REQUIRE(std::isinf(fixture.stream.token(0).float_val));
-    REQUIRE(fixture.stream.token(0).float_val > 0.0);
-    REQUIRE(fixture.stream.token(1).float_val == 0.0);
+    REQUIRE(std::isinf(bits_to_double(fixture.stream.value(0))));
+    REQUIRE(bits_to_double(fixture.stream.value(0)) > 0.0);
+    REQUIRE(bits_to_double(fixture.stream.value(1)) == 0.0);
 }
 
 TEST_CASE("Lexer skips comments, Unicode whitespace and CRLF", "[lexer][comments]")

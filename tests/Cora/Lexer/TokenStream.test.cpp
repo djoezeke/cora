@@ -1,5 +1,5 @@
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Lexer/TokenPool.h>
 #include <Cora/Lexer/TokenStream.h>
@@ -129,7 +129,7 @@ TEST_CASE("TokenPool and TokenStream reuse contiguous storage",
     REQUIRE(first == 0);
     REQUIRE(second == 1);
     REQUIRE(pool.size() == 2);
-    REQUIRE(pool.token(1).int_val == 42);
+    REQUIRE(pool.value(1) == 42);
 
     pool.deallocate(1);
     REQUIRE(pool.size() == 1);

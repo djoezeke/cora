@@ -1,7 +1,7 @@
 #ifndef CORA_CACHE_CONTENTADDRESSEDSTORAGE_H
 #define CORA_CACHE_CONTENTADDRESSEDSTORAGE_H
 
-#include <Cora/Core/Digest.h>
+#include <Cora/Support/Digest.h>
 
 #include <cstdint>
 #include <filesystem>

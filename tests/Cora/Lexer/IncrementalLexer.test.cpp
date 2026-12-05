@@ -1,5 +1,5 @@
-#include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
+#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Lexer/TokenStream.h>
@@ -103,7 +103,7 @@ TEST_CASE("Incremental lexer reuses prefix and suffix around an edit",
     REQUIRE(result.relexed_tokens < fixture.content_size());
     REQUIRE(result.relexed_bytes < updated.size());
 
-    REQUIRE(fixture.stream.token(3).int_val == 123);
+    REQUIRE(fixture.stream.value(3) == 123);
     REQUIRE(fixture.stream.start(6) == updated.find("beta"));
     REQUIRE(static_cast<std::uint32_t>(fixture.stream.value(6)) == beta_id);
     REQUIRE((fixture.stream.flag(5) & TOKEN_AT_LINE_START) != 0);

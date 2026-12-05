@@ -1,7 +1,7 @@
 #ifndef CORA_DIAGNOSTIC_CONFIG_H
 #define CORA_DIAGNOSTIC_CONFIG_H
 
-#include <Cora/Diag/DiagnosticCodes.h>
+#include <Cora/Core/DiagnosticCodes.h>
 
 #include <array>
 #include <atomic>

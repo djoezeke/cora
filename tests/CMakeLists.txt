@@ -159,23 +159,66 @@ endif()
 
 add_test(NAME CoraParserTests COMMAND CoraParserTests)
 
-# add_executable(CoraFrontendTests
-#     Cora/Frontend/Frontend.test.cpp
-# )
+add_executable(CoraFrontendTests
+    Cora/Frontend/Pipeline.test.cpp
+)
 
-# target_include_directories(CoraFrontendTests
-#     PRIVATE
-#         ${PROJECT_SOURCE_DIR}/include
-# )
+target_include_directories(CoraFrontendTests
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
 
-# target_link_libraries(CoraFrontendTests
-#     PRIVATE
-#         Cora
-#         Catch2::Catch2WithMain
-# )
+target_link_libraries(CoraFrontendTests
+    PRIVATE
+        Cora
+        Catch2::Catch2WithMain
+)
 
-# target_compile_features(CoraFrontendTests PRIVATE cxx_std_17)
-# add_test(NAME CoraFrontendTests COMMAND CoraFrontendTests)
+target_compile_features(CoraFrontendTests PRIVATE cxx_std_17)
+target_compile_definitions(CoraFrontendTests PRIVATE
+    CORA_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+
+if (MSVC)
+    target_compile_options(CoraFrontendTests PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(CoraFrontendTests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(CoraFrontendTests PRIVATE -Wno-c2y-extensions)
+endif()
+
+add_test(NAME CoraFrontendTests COMMAND CoraFrontendTests)
+
+add_executable(CoraDriverTests
+    Cora/Driver/Driver.test.cpp
+)
+
+target_include_directories(CoraDriverTests
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+target_link_libraries(CoraDriverTests
+    PRIVATE
+        Cora
+        Catch2::Catch2WithMain
+)
+
+target_compile_features(CoraDriverTests PRIVATE cxx_std_17)
+
+if (MSVC)
+    target_compile_options(CoraDriverTests PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(CoraDriverTests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(CoraDriverTests PRIVATE -Wno-c2y-extensions)
+endif()
+
+add_test(NAME CoraDriverTests COMMAND CoraDriverTests)
 
 add_executable(CoraSemaTests
     Cora/Sema/Sema.test.cpp

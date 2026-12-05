@@ -1,4 +1,4 @@
-#include <Cora/Core/Digest.h>
+#include <Cora/Support/Digest.h>
 
 #include <cctype>
 

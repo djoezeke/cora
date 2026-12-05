@@ -1,5 +1,5 @@
-#include <Cora/Cache/ContentAddressedStorage.h>
-#include <Cora/Core/SHA256.h>
+#include <Cora/Support/ContentAddressedStorage.h>
+#include <Cora/Support/SHA256.h>
 
 #include <atomic>
 #include <cctype>
