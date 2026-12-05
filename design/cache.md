@@ -179,7 +179,8 @@ detail of the cache service. The public contract is `lookup`, `read`, `put`,
 
 The cache does **not** contain:
 
-- source files or generated source that a user may edit;
+- authored source files that are authoritative in the workspace (verified
+  dependency sources are cached under `packages/sources/`);
 - final executables, libraries, or documentation as user-visible paths;
 - build journals, test reports, or benchmark reports;
 - any entry keyed by an absolute path or wall-clock time.
@@ -264,10 +265,12 @@ enum class CacheNamespace {
 ```
 
 `Configure` caches the manifest/lockfile/target matrix decision. `BuildScript`
-caches the deterministic result of evaluating `build.cora`. `Package` caches
-registry metadata, package archives, and unpacked dependency sources. Test and
-benchmark compilation uses the ordinary stage namespaces; test and benchmark
-execution results are not cache entries by default.
+caches the deterministic result of evaluating `build.cora` and the outputs of
+declared custom steps, keyed separately by their declared inputs and tool
+identity. `Package` caches registry metadata, package archives, and unpacked
+dependency sources. Test and benchmark compilation uses the ordinary stage
+namespaces; test and benchmark execution results are not cache entries by
+default.
 
 Policies:
 

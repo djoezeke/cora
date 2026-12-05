@@ -137,7 +137,7 @@ dependent. S12 forks by codegen unit; S13 forks by link unit.
 
 | ID | Stage | Input | Output | Cache namespace | Principal unit | Target scope |
 | --- | --- | --- | --- | --- | --- | --- |
-| S00 | Session / planner | CLI, manifest, lockfile, env | `BuildPlan` | `configure` | build request | all targets |
+| S00 | Session / planner | CLI, manifest, lockfile, `build.cora`, env | `BuildPlan` + plan extensions | `configure` / `BuildScript` | build request | all targets |
 | S01 | Source discovery | `BuildPlan`, packages, imports | `SourceSnapshot`, `ModuleGraph` | `source` | file / module | file path + cfg |
 | S02 | Lex | source bytes | `TokenArtifact` | `tokens` | source file | independent |
 | S03 | Parse | tokens | `AstArtifact` | `ast` | source file, declaration ranges | independent |
@@ -158,12 +158,37 @@ dependent. S12 forks by codegen unit; S13 forks by link unit.
 Typical multi-target builds therefore parse once, lower to CIR once, then fork
 at semantic analysis for each distinct data model/ABI.
 
+Builtin modules are resolved during S01 from the toolchain sysroot before
+workspace, path, git, or registry packages. They are compiler-owned and
+versioned with the toolchain, not pinned by `cora.lock`.
+
+### Tool workflows
+
+Testing, benchmarking, and package management are not additional compiler
+stages. They are workflows built on S00-S14:
+
+- `cora test` builds test targets through the normal pipeline with the `test`
+  profile, then executes them with the builtin harness or a configured runner.
+- `cora bench` builds benchmark targets with the `bench` profile, then measures
+  them with the builtin harness.
+- `cora add/remove/update/fetch/vendor` resolves and verifies packages before
+  S00; it never compiles code.
+- `cora package` reads the S14 build manifest and creates an archive; it never
+  recompiles.
+- `build.cora` is evaluated by S00 and extends the plan; it cannot bypass the
+  manifest, dependency resolution, or the scheduler.
+
+See [`structure.md`](structure.md) for directory ownership and
+[`toolchain.md`](toolchain.md) for command behavior.
+
 ## Canonical build sequence
 
 For one unit and one target:
 
-1. The planner loads the manifest, resolves the workspace and lockfile, expands
-   the target/backend matrix, and creates a `BuildUnit` for each
+1. The planner loads the manifest, resolves the workspace and lockfile,
+   evaluates an optional deterministic `build.cora` (see
+   [`toolchain.md`](toolchain.md#build-scripts-buildcora)), expands the
+   target/backend matrix, and creates a `BuildUnit` for each
    `(package, source unit, target, profile, backend)` combination.
 2. The source stage loads file snapshots and resolves imports. C headers become
    `CImportUnit` nodes in the same module graph. Cycles are diagnosed at this
@@ -308,7 +333,10 @@ requested backend lacks a feature. See [`backends.md`](backends.md).
 
 ## Related documents
 
-- [`toolchain.md`](toolchain.md) -- manifest, session, build graph, CLI, watch.
+- [`toolchain.md`](toolchain.md) -- manifest, session, build graph, CLI, build
+  scripts, tests, benchmarks, packages, watch.
+- [`structure.md`](structure.md) -- repository/project layout, builtins, and
+  cache/build roots.
 - [`source.md`](source.md) -- source manager and module graph.
 - [`lexer.md`](lexer.md), [`parser.md`](parser.md), [`ast.md`](ast.md) -- frontend.
 - [`cir.md`](cir.md), [`sema.md`](sema.md), [`comptime.md`](comptime.md),

@@ -91,6 +91,12 @@
     F(T_NULLLIT, "null")      \
     F(T_TBOOL, "bool")
 
+#define TOKENS_ERRORS       \
+    F(T_IMPORT, "")     \
+    F(T_STRUCT, "")     \
+    F(T_ENUM, "")         \
+    F(T_LET, "let")           
+
 namespace cora
 {
 
@@ -110,6 +116,11 @@ namespace cora
             TOKENS_KEYWORDS
             KEYWORD_END,
 
+            ERROR_START,
+            TOKENS_ERRORS
+            ERROR_END,
+
+
             PUNCT_START,
             TOKENS_PUNCT
             PUNCT_END,
@@ -128,15 +139,7 @@ namespace cora
 
         Tag tag;
         Loc loc;
-        uint8_t flag;
 
-        union
-        {
-            uint64_t int_val;
-            double float_val;
-            uint32_t interned_id;
-            uint32_t error_id;
-        };
     };
 
 } // namespace cora

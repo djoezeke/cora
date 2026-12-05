@@ -2,7 +2,8 @@
 
 > Status: **Proposed**. This document defines the target repository layout, the
 > layout of a Cora project, and the ownership rules for generated directories.
-> The current tree still contains the legacy `target/` and `.cora/` conventions;
+> Earlier revisions used the legacy `target/` and `.cora/` conventions; the
+> driver will not read them automatically.
 > [`toolchain.md`](toolchain.md), [`cache.md`](cache.md), and
 > [`publish.md`](publish.md) describe the migration to the layout below.
 
@@ -248,6 +249,7 @@ working state for the current workspace:
 │       ├── c/                           # generated C sources
 │       ├── include/                     # generated public headers
 │       ├── doc/                         # generated documentation
+│       ├── generated/                   # build-script generated sources and data
 │       ├── obj/<backend>/               # object and intermediate files
 │       ├── dep/                         # dep-info
 │       └── manifest/
@@ -343,11 +345,11 @@ pub func build(b: *Build) void {
 
     const generated := b.add_generated_source(.{
         .name = "version",
-        .output = "src/generated/version.cora",
+        .output = "version.cora",
         .run = b.add_system_command(.{
             .program = "tools/gen_version",
             .inputs = ["VERSION"],
-            .outputs = ["src/generated/version.cora"],
+            .outputs = ["version.cora"],
         }),
     });
 
@@ -382,7 +384,9 @@ Rules:
    includes the script digest, build API version, host compiler, manifest and
    lockfile digests, target matrix, and declared environment.
 5. A build script never writes final outputs directly. It returns a plan; the
-   scheduler and publisher write through CAS and `.cora-build`.
+   scheduler and publisher write through CAS and `.cora-build`. Generated
+   outputs are logical paths resolved under
+   `.cora-build/<target-triple>/<profile>/generated/`, never under `src/`.
 6. A failing build script is a configure error (exit code 2), not a compiler
    error. It must not leave a partially updated build tree.
 7. Third-party packages may ship `build.cora`, but their scripts are denied by

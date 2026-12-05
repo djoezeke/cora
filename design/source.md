@@ -111,7 +111,9 @@ reports the import chain, not just a file name.
 5. Resolve C headers through the C include search path, after applying the
    target's predefined macros and the manifest/CLI `-I` and `-D` flags.
 6. Resolve built-in modules (`std`, `core`, `libc`, `cora`) from the toolchain
-   sysroot, never from the current working directory.
+   sysroot (`builtin/` and `lib/` installed under `share/cora/sysroot/`), never
+   from the current working directory. A project cannot shadow a builtin with a
+   package of the same name; see [`structure.md`](structure.md#builtins).
 
 The resolver records every candidate path it searched and why it rejected it.
 That list becomes part of the diagnostics and the resolution cache key. A

@@ -60,6 +60,22 @@ feature is defined in terms of them.
 - C variadics, function pointers, callbacks, and C-compatible unions are
   supported at the FFI boundary.
 
+### Builtins and Standard Library
+
+- Compiler-owned builtins live in `builtin/` and ship with the toolchain:
+  prelude and intrinsic declarations, C ABI/libc shims, runtime/startup code,
+  the `cora::build` API, and the built-in test and benchmark harnesses.
+- The Cora-written standard library lives in `lib/`: `lib/core` is freestanding,
+  and `lib/cora` provides hosted services. Both are versioned with the compiler.
+- Builtins and the standard library are resolved from the toolchain sysroot
+  before workspace, path, git, or registry packages. A project cannot shadow a
+  builtin with a dependency of the same name.
+- `#![no_std]` exposes the prelude and `core` but not hosted `cora` modules.
+- Test and benchmark harnesses are builtins, so a project does not need an
+  external test framework or benchmark dependency.
+
+The directory contract is in [`structure.md`](structure.md#builtins).
+
 ### Visibility
 
 - Everything is private by default.

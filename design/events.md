@@ -32,6 +32,7 @@ reports a build as finished while a dependency is still running.
 ```cpp
 enum class EventKind : std::uint16_t {
     BuildStarted, BuildPlanned, BuildFinished, BuildCancelled,
+    BuildScriptStarted, BuildScriptCompleted, BuildScriptFailed,
     SourceDiscovered, SourceLoaded, SourceChanged, SourceInvalidated,
     ModuleResolved, ModuleCycle, ModuleGraphUpdated,
     StageProbed, StageHit, StageMiss, StageStarted, StageCompleted,
@@ -43,7 +44,11 @@ enum class EventKind : std::uint16_t {
     LinkPlanned, LinkStarted, LinkCompleted, LinkFailed,
     PublishStarted, PublishEntryWritten, PublishManifestWritten,
     PublishCompleted, PublishFailed,
-    PackageStarted, PackageCompleted, PackageFailed,
+    TestStarted, TestCaseStarted, TestCaseFinished, TestFinished, TestFailed,
+    BenchmarkStarted, BenchmarkCaseFinished, BenchmarkFinished, BenchmarkFailed,
+    PackageResolved, PackageFetched, PackageVerified,
+    PackageArchiveStarted, PackageArchiveCompleted, PackageArchiveFailed,
+    PackagePublishStarted, PackagePublishCompleted, PackagePublishFailed,
     WatchBatch, WatchReset, TargetChanged, BackendSelected
 };
 
@@ -72,6 +77,10 @@ Rules:
   or artifact.
 - A subscriber may not mutate compiler state outside its declared stage. Events
   are notifications, not callbacks that can rerun arbitrary work.
+- Build-script, test, benchmark, and package events use the same typed payload
+  and canonical log as compiler events. Test/benchmark execution results and
+  package fetch results are observability records, not cache entries unless the
+  relevant policy explicitly says otherwise.
 
 ## Event bus
 

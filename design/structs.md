@@ -267,13 +267,43 @@ Naming conventions:
 | `InstallPlan` | Install destination mapping | component, source artifact, destination, mode, overwrite | install -> publisher | session |
 | `PublishResult` | Publish outcome | manifest digest, written/skipped counts, diagnostics | publisher -> scheduler | session |
 
+## Build scripts, builtins, tests, benchmarks, and packages
+
+| Struct | Purpose | Key fields | Producer -> consumer | Storage |
+| --- | --- | --- | --- | --- |
+| `BuiltinModule` | Compiler-owned module | name, root, target scope, digest, hosted flag | sysroot -> resolver | cache key |
+| `BuiltinRegistry` | Builtin/sysroot lookup | modules, target, compiler version | toolchain -> resolver | session/cache |
+| `BuildScript` | Evaluated `build.cora` | path, digest, API version, declared env, plan digest | driver -> configure cache | cache |
+| `BuildScriptContext` | Restricted host API context | workspace, manifest, lock, targets, cache/build roots | driver -> script | session |
+| `BuildStep` | Declared custom action | id, program, args, inputs, outputs, deps, env, cache policy | build script -> planner | cache key |
+| `BuildPlanExtension` | Targets/steps added by a script | generated sources, targets, steps, installs, digests | script runner -> planner | cache |
+| `TestSpec` | Manifest test target | name, path, harness, runner, profile, hermetic | manifest -> test runner | cache key |
+| `TestCase` | Discovered test case | id, name, span, ignored, should_panic | harness -> runner | session |
+| `TestOptions` | Test invocation options | filter, list, no-run, jobs, target, runner | driver -> test runner | session |
+| `TestResult` | One case result | status, duration, output, diagnostics | runner -> summary | session |
+| `TestSummary` | Test run summary | passed/failed/ignored, per-target results, exit code | runner -> driver | session (opt-in cache) |
+| `BenchSpec` | Manifest benchmark target | name, path, harness, profile, baseline | manifest -> benchmark runner | cache key |
+| `BenchmarkCase` | Discovered benchmark | id, name, setup, body, seed | harness -> runner | session |
+| `BenchmarkOptions` | Benchmark invocation options | filter, warmup, samples, baseline, tolerance | driver -> benchmark runner | session |
+| `BenchmarkResult` | One benchmark measurement | case, wall/cpu time, allocations, environment, samples | runner -> summary | session |
+| `BenchmarkSummary` | Benchmark run summary | results, baseline delta, regression verdict | runner -> driver | session |
+| `PackageSource` | Dependency source | kind, registry/git/path, revision, checksum | manifest/lock -> resolver | cache key |
+| `PackageRequirement` | One dependency requirement | name, version req, features, optional, dev/build kind | manifest -> resolver | cache key |
+| `ResolvedPackage` | Pinned package | name, version, source, checksum, features, deps | resolver -> lockfile/planner | cache |
+| `PackageGraph` | Resolved dependency graph | packages, edges, features, lock digest | resolver -> planner | cache |
+| `RegistryIndex` | Registry metadata snapshot | records, digest, signature | registry -> resolver | cache |
+| `RegistryClient` | Registry transport | endpoint, auth, fetch/search/publish | package manager -> registry | wire |
+| `PackageFetch` | Downloaded package | archive digest, source, cache path, verified | fetcher -> cache | cache |
+| `VendorPlan` | Explicit vendoring plan | packages, destination, checksums, mode | package manager -> publisher | session |
+| `PackagePublish` | Package upload result | archive, metadata, registry response | package manager -> driver | session |
+
 ## Driver, events, and cache
 
 | Struct | Purpose | Key fields | Producer -> consumer | Storage |
 | --- | --- | --- | --- | --- |
 | `Driver` | CLI adapter | argv -> session result | process -> session | session |
 | `Session` | Long-lived services | config, manifest, sources, events, CAS, queries, registries | driver -> builds | session |
-| `SessionConfig` | Session options | root, cache, threads, watch, diagnostics | driver -> session | session |
+| `SessionConfig` | Session options | workspace, cache/build roots, build script, threads, watch, diagnostics | driver -> session | session |
 | `BuildRequest` | User build request | targets, backends, packages, profile, kind, features | driver -> planner | cache key |
 | `BuildOptions` | Normalized build flags | canonical options | planner -> units | cache key |
 | `BuildUnit` | One compilation unit | id, package, module, target, profile, backend, features, scope, key | planner -> scheduler | session |
@@ -288,7 +318,7 @@ Naming conventions:
 | `ProfileId` | Profile identity | name/digest | planner -> stages | cache key |
 | `UnitKey` | Canonical unit key | package/module/target/profile/backend/features | planner -> cache/scheduler | cache key |
 | `BuildIndex` | Previous build records | unit records, interfaces, symbols, plans | session -> fast path | session/cache |
-| `Manifest` | Parsed `cora.toml` | package, workspace, deps, profiles, targets, interop, cache | driver -> planner | cache |
+| `Manifest` | Parsed `cora.toml` | package, workspace, deps, profiles, targets, interop, build, cache, tests, benches, package policy | driver -> planner | cache |
 | `Workspace` | Workspace members | root, members, exclude | manifest -> planner | session/cache |
 | `PackageSpec` | Package declaration | name, version, edition, root, features | manifest -> planner | cache |
 | `Profile` | Build profile | opt, debug, LTO, panic, incremental, sanitizers | manifest -> units | cache key |

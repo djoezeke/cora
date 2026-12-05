@@ -242,14 +242,16 @@ Planning steps:
    sorted order.
 4. Resolve backends per target. Validate that each backend supports the target,
    artifact kind, and requested features.
-5. Discover source roots and module entry points.
-6. Build `BuildUnit`s. Deduplicate units whose `UnitKey` is identical.
-7. Build link units from crate types, artifact kinds, and dependency edges.
-8. Create the task DAG. Stages are appended lazily as dependencies are
+5. Evaluate `build.cora` when present and merge its plan extensions. The script
+   cannot add dependencies or write outputs.
+6. Discover source roots and module entry points, including generated sources.
+7. Build `BuildUnit`s. Deduplicate units whose `UnitKey` is identical.
+8. Build link units from crate types, artifact kinds, and dependency edges.
+9. Create the task DAG. Stages are appended lazily as dependencies are
    discovered, but the task graph never contains a cycle.
-9. Probe the build index for a matching previous plan. If all inputs match, the
-   plan can short-circuit to completed.
-10. Emit `build.planned` with unit counts, target matrix, and estimated cache
+10. Probe the build index for a matching previous plan. If all inputs match, the
+    plan can short-circuit to completed.
+11. Emit `build.planned` with unit counts, target matrix, and estimated cache
     hits.
 
 ## CLI surface
@@ -267,6 +269,7 @@ cora build [paths] [--target TRIPLE]... [--backend NAME]... [--profile NAME]
 cora check [paths] [same build options]
 cora run [paths] [-- ARGS...]
 cora test [paths] [--filter PATTERN] [--no-run] [--list] [--nocapture]
+          [--cache-test-results] [--runner NAME]
           [--target TRIPLE] [--profile NAME] [--jobs N]
 cora bench [paths] [--filter PATTERN] [--baseline PATH] [--save-baseline PATH]
            [--warmup MS] [--samples N] [--fail-on-regression PCT]
@@ -331,6 +334,7 @@ contract.
       c/                       # generated C sources
       include/                 # generated public headers, if requested
       doc/                     # generated documentation
+      generated/               # build-script generated sources and data
       obj/<backend>/           # object and intermediate artifacts
       dep/                     # dep-info
       manifest/                # build.json, build.sha256, plan.json
@@ -398,11 +402,11 @@ import "cora::build";
 pub func build(b: *Build) void {
     const generated := b.add_generated_source(.{
         .name = "version",
-        .output = "src/generated/version.cora",
+        .output = "version.cora",
         .run = b.add_system_command(.{
             .program = "tools/gen_version",
             .inputs = ["VERSION"],
-            .outputs = ["src/generated/version.cora"],
+            .outputs = ["version.cora"],
         }),
     });
 
@@ -427,7 +431,10 @@ Rules:
    network access, wall-clock time, randomness, and environment access are
    errors in deterministic mode.
 4. The script runs with a host toolchain and a restricted `cora::build` API. It
-   is compiled and cached like any other Cora program.
+   is compiled and cached like any other Cora program. Generated outputs are
+   logical paths resolved under
+   `.cora-build/<target-triple>/<profile>/generated/`, never under a source
+   directory.
 5. The `BuildScript` cache key includes the script digest, build API version,
    host compiler, manifest/lockfile digests, target matrix, and declared
    environment. A hit restores the plan without executing user code.

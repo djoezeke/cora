@@ -1,0 +1,26 @@
+[project]
+name = "cora-pro"
+version = "0.1.0"
+edition = "2024"
+description = "An Example project."
+authors = [{ name = "Sackey Ezekiel Etrue", email = "sackeyetrue@gmail.com" }]
+readme = "README.md"
+license = "MIT"
+requires-cora = ">=0.1.4"
+dependencies = []
+
+[project.urls]
+Homepage = ""
+Repository = ""
+
+[dependency-groups]
+build = []
+dev = []
+
+[tool.uv]
+exclude-newer = "3 days"
+no-build = true
+
+[tool.ruff]
+line-length = 200
+src = ["website"]

@@ -23,3 +23,15 @@ type aliases are emitted as C typedefs.
 
 The generated C source uses only standard C headers and can be compiled by a
 conforming C compiler.
+
+## Design documentation
+
+The language, compiler pipeline, toolchain, and repository layout are specified
+in [`design/`](design/README.md). Start with:
+
+- [`design/DESIGN.md`](design/DESIGN.md) -- language overview and goals.
+- [`design/pipeline.md`](design/pipeline.md) -- the canonical S00-S14 stages.
+- [`design/toolchain.md`](design/toolchain.md) -- driver, manifest, build
+  scripts, tests, benchmarks, and package management.
+- [`design/structure.md`](design/structure.md) -- repository and project layout,
+  builtins, and the `.cora-cache`/`.cora-build` contract.

@@ -2,7 +2,6 @@
 #define CORA_LEXER_LEXER_H
 
 #include <Cora/Core/SourceManager.h>
-#include <Cora/Diag/DiagnosticEngine.h>
 #include <Cora/Lexer/Config.h>
 #include <Cora/Lexer/Interner.h>
 #include <Cora/Lexer/Token.h>

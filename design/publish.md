@@ -311,7 +311,10 @@ build tree, and `cora cache clean` removes only the cache.
 - `publish.manifest.written` -- build manifest digest.
 - `publish.completed` -- output count, bytes written, elapsed (not hashed).
 - `publish.failed` -- first failing path and stable error code.
-- `package.started` / `package.completed` / `package.failed`.
+- `package.archive.started` / `package.archive.completed` /
+  `package.archive.failed` -- reproducible archive creation.
+- `package.publish.started` / `package.publish.completed` /
+  `package.publish.failed` -- registry upload and verification.
 
 ## Diagnostics
 

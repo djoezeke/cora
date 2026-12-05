@@ -2,13 +2,20 @@
 
 ```
 backyard
-├── cora.lock
 ├── cora.toml
-└── src
-    ├── garden
-    │   ├── lib.cora
-    │   └── veg.cora
-    └── main.cora
+├── cora.lock
+├── build.cora
+├── src
+│   ├── garden
+│   │   ├── lib.cora
+│   │   └── veg.cora
+│   └── main.cora
+├── tests
+│   └── garden.cora
+├── benches
+│   └── startup.cora
+├── .cora-cache/
+└── .cora-build/
 ```
 
 ```cora
@@ -37,18 +44,45 @@ fn main() {
 ## Workspace
 
 ```
-├── cora.lock
 ├── cora.toml
-├── add_one
-│   ├── cora.toml
-│   └── src
-│       └── lib.rs
-├── adder
-│   ├── cora.toml
-│   └── src
-│       └── main.cora
-└── target
+├── cora.lock
+├── build.cora
+├── packages
+│   ├── add_one
+│   │   ├── cora.toml
+│   │   └── src
+│   │       └── lib.cora
+│   └── adder
+│       ├── cora.toml
+│       └── src
+│           └── main.cora
+├── .cora-cache
+└── .cora-build
 ```
+
+## Build, test, benchmark, and packages
+
+The manifest is the declarative source of truth. `build.cora` is optional and
+only needed for generated sources, custom tools, or packaging:
+
+```sh
+cora build
+cora run
+cora test --filter garden
+cora bench --save-baseline benches/baseline.json
+cora add garden-core --features std
+cora vendor
+```
+
+- `cora test` and `cora bench` use the same compiler, target model, and cache as
+  `cora build`; they are not separate toolchains.
+- `cora add`, `cora remove`, `cora update`, `cora fetch`, and `cora vendor`
+  manage dependencies and `cora.lock`; they never compile code.
+- `.cora-cache` holds the content-addressed cache for every stage.
+- `.cora-build` holds executables, libraries, objects, manifests, and reports.
+
+See [`structure.md`](structure.md) for the complete repository and project
+layout, and [`toolchain.md`](toolchain.md) for command behavior.
 
 ## Macros
 

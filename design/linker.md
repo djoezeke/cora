@@ -128,7 +128,7 @@ Link output must be reproducible for identical inputs and flags:
 - `SOURCE_DATE_EPOCH` is honored for embedded timestamps;
 - build IDs are content-derived, not random;
 - linker map files use logical paths;
-- temporary files use deterministic names within the build directory;
+- temporary files use deterministic names within `.cora-build/tmp/`;
 - host locale and timezone do not affect output;
 - `--build-id=sha1|sha256|none` is an explicit cache key input.
 

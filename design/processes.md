@@ -19,11 +19,11 @@ Every process follows the same rules:
 | Field | Value |
 | --- | --- |
 | Trigger | `cora build/check/run/test/...` or an IDE build request |
-| Input | CLI args, `cora.toml`, `cora.lock`, environment (only declared keys), previous build index |
+| Input | CLI args, `cora.toml`, `cora.lock`, `build.cora`, environment (only declared keys), previous build index |
 | Output | `BuildPlan`, `BuildMatrix`, `BuildUnit`s, `LinkUnit`s, planning diagnostics |
 | Granularity | build / package / target / profile / backend |
-| Parallelism | manifest parsing, package resolution, target/backend validation |
-| Cache | `configure` action keyed by manifest/lock/toolchain/target matrix |
+| Parallelism | dependency resolution (P25), manifest parsing, target/backend validation |
+| Cache | `configure` action keyed by manifest/lock/build-script plan/toolchain/target matrix |
 | Events | `build.started`, `build.planned`, `target.selected`, `backend.selected` |
 | Failure | invalid manifest/CLI -> exit 2; unsupported target/backend -> planning diagnostic |
 
@@ -31,14 +31,15 @@ Steps:
 
 1. Parse CLI and normalize flags.
 2. Load manifest and lockfile; validate schema.
-3. Resolve workspace members and dependency graph.
+3. Resolve workspace members; use P25 for the dependency graph.
 4. Expand target, profile, feature, and backend combinations.
 5. Validate target descriptors, backend capabilities, and output kinds.
-6. Discover source roots and entry points.
-7. Create build units and link units with canonical keys.
-8. Deduplicate equivalent units.
-9. Build the initial task DAG.
-10. Emit the plan and return it to the scheduler.
+6. Evaluate `build.cora` (P22) when present and merge its plan extensions.
+7. Discover source roots and entry points.
+8. Create build units and link units with canonical keys.
+9. Deduplicate equivalent units.
+10. Build the initial task DAG.
+11. Emit the plan and return it to the scheduler.
 
 ## P01 -- Discover sources and resolve modules
 
@@ -348,7 +349,7 @@ Steps:
 | --- | --- |
 | Trigger | verified artifact produced |
 | Input | `OutputPlan`, verified artifacts/manifests, output policy |
-| Output | atomic output tree, `BuildManifest`, action/manifest cache entries |
+| Output | atomic `.cora-build` output tree, `BuildManifest`, action/manifest cache entries |
 | Granularity | artifact / output tree |
 | Parallelism | independent artifacts; per-path locks |
 | Cache | publish action keyed by output plan + artifact digests + policy |
@@ -373,7 +374,7 @@ packaging/install protocol.
 | Field | Value |
 | --- | --- |
 | Trigger | stage start, explicit cache command, or scheduled maintenance |
-| Input | `StageKey`, policy, cache root, manifests |
+| Input | `StageKey`, policy, `.cora-cache` root, manifests |
 | Output | hit/miss, artifact bytes, quarantine records, GC report |
 | Granularity | key / namespace / whole cache |
 | Parallelism | probes parallel; GC single writer |
@@ -529,15 +530,134 @@ Steps:
 6. Emit through configured emitters.
 7. Update counts and exit code.
 
+## P22 -- Evaluate `build.cora`
+
+| Field | Value |
+| --- | --- |
+| Trigger | `cora build/check/run/test/bench`, or a manifest/build-script change |
+| Input | `build.cora`, build API version, host toolchain, manifest, lockfile, target matrix, declared environment |
+| Output | plan extensions, generated sources, custom steps, diagnostics |
+| Granularity | build script / generated step |
+| Parallelism | independent declared steps; script evaluation itself is serial |
+| Cache | `BuildScript` keyed by script digest + API/host/compiler + manifest/lock + target matrix + declared environment |
+| Events | `build.script.started`, `build.script.completed`, `build.script.failed`, `stage.hit/miss` |
+| Failure | deterministic error -> configure error (exit 2); no partial build tree |
+
+Steps:
+
+1. Load and verify `build.cora` against the build API version.
+2. Probe the `BuildScript` cache; on a hit, restore the plan extensions.
+3. On a miss, compile and run the script with the host toolchain and restricted
+   `cora::build` API.
+4. Validate every declared input/output and reject undeclared I/O.
+5. Merge plan extensions with manifest targets; dependency resolution remains
+   manifest/lock-only.
+6. Publish the plan extension and generated-source tasks.
+7. Cache the result; never cache a partially executed script.
+
+Declared custom steps are scheduled as ordinary cached actions. Their key
+includes the program digest, arguments, declared inputs and outputs,
+environment, and target; their outputs materialize under
+`.cora-build/<target-triple>/<profile>/generated/`.
+
+## P23 -- Build and run tests
+
+| Field | Value |
+| --- | --- |
+| Trigger | `cora test`, IDE test request, or CI test job |
+| Input | test targets, source/tests, `test` profile, target/runner, filter |
+| Output | test binaries, test results, diagnostics, exit status |
+| Granularity | test target / test case |
+| Parallelism | test binaries built in parallel; execution concurrency is configurable |
+| Cache | compilation uses ordinary stage caches; execution results only for `hermetic` targets with `--cache-test-results` |
+| Events | `test.started`, `test.case.started`, `test.case.finished`, `test.finished`, `test.failed` |
+| Failure | compile/link failure -> build error; failed test -> non-zero exit; missing runner -> diagnostic |
+
+Steps:
+
+1. Discover in-source and `tests/` targets; apply the filter/list mode.
+2. Build test binaries with the `test` profile through the normal pipeline.
+3. Start the configured runner (native, emulator, or custom) per target.
+4. Execute cases in deterministic order; capture output and diagnostics.
+5. Write results and logs to `.cora-build/reports/test/`.
+6. Return non-zero if any test fails; keep independent target results.
+
+## P24 -- Build and run benchmarks
+
+| Field | Value |
+| --- | --- |
+| Trigger | `cora bench` or a dedicated CI benchmark job |
+| Input | benchmark targets, `bench` profile, harness options, baseline |
+| Output | benchmark binaries, measurements, report, regression verdict |
+| Granularity | benchmark target / case / sample |
+| Parallelism | build in parallel; measurements run with controlled concurrency |
+| Cache | benchmark binaries use ordinary stage caches; measurements are never cached |
+| Events | `benchmark.started`, `benchmark.case.finished`, `benchmark.finished`, `benchmark.failed` |
+| Failure | build failure -> build error; runner failure -> benchmark error; regression only with `--fail-on-regression` |
+
+Steps:
+
+1. Discover `benches/` targets or explicit `[[bench]]` entries.
+2. Build with the `bench` profile through the normal pipeline.
+3. Warm up, then collect the configured samples with a fixed seed.
+4. Record wall/CPU time, allocations, and environment metadata.
+5. Write results and baselines to `.cora-build/reports/bench/`.
+6. Compare with the baseline when requested and report the first regression.
+
+## P25 -- Resolve, fetch, and verify packages
+
+| Field | Value |
+| --- | --- |
+| Trigger | `cora build/test/bench`, `cora add/remove/update/fetch`, or a lockfile change |
+| Input | `cora.toml`, `cora.lock`, registry index, path/git sources, cache policy |
+| Output | resolved graph, lockfile update, verified package sources, diagnostics |
+| Granularity | package / dependency edge |
+| Parallelism | index reads, downloads, checksum verification |
+| Cache | `Package` namespace keyed by source, version, checksum, and registry metadata |
+| Events | `package.resolved`, `package.fetched`, `package.verified`, failure event |
+| Failure | conflict/unresolvable/checksum mismatch -> exit 2; offline miss -> diagnostic |
+
+Steps:
+
+1. Parse requirements and existing lockfile.
+2. Resolve one version per package; report the full requirement chain on conflict.
+3. Fetch missing archives into `.cora-cache/packages` and verify checksums.
+4. Unpack verified sources; never execute a dependency build script implicitly.
+5. Write the lockfile atomically after a successful resolution.
+6. Hand the resolved graph to P00; never write `.cora-build` outputs.
+
+## P26 -- Publish a package archive
+
+| Field | Value |
+| --- | --- |
+| Trigger | `cora package` or `cora publish` |
+| Input | verified build manifest/output tree, package metadata, archive policy |
+| Output | reproducible archive, registry metadata, publication result |
+| Granularity | package version |
+| Parallelism | archive creation per package; uploads independent |
+| Cache | `Package`/`Publish` entries; archive digest recorded in registry index |
+| Events | `package.archive.started/completed/failed`, `package.publish.started/completed/failed` |
+| Failure | missing manifest/verification or non-deterministic archive -> error; no partial publish |
+
+Steps:
+
+1. Read the build manifest and verify every referenced artifact.
+2. Collect source, manifest, optional `build.cora`, README, and license.
+3. Normalize members, timestamps, and permissions; reject non-determinism.
+4. Write the archive to `.cora-build/package/` and record its digest.
+5. Upload only with `cora publish`; verify the registry response.
+6. Never include `cora.lock`, `.cora-cache`, `.cora-build`, or generated files.
+
 ## Cross-process ordering
 
 For a single build, the canonical order is:
 
 ```text
-P00 -> P01 -> P02 -> P03 -> P04 -> [P05 <-> P06 <-> P07] -> P08 -> P09
-    -> P10 -> P11 -> P12 -> P13 -> P14
+P25 -> P00 -> [P22] -> P01 -> P02 -> P03 -> P04
+    -> [P05 <-> P06 <-> P07] -> P08 -> P09 -> P10 -> P11 -> P12 -> P13 -> P14
 ```
 
-with P15-P21 acting across all stages. Multi-target and multi-backend builds
-fork after P01/P04 and merge only at P14/P19. Independent units may execute any
-stage in parallel as long as their DAG dependencies are satisfied.
+P23 and P24 run after P14 when requested. P26 runs after a successful build and
+P14. P15-P21 act across all stages. Multi-target and multi-backend builds fork
+after P01/P04 and merge only at P14/P19. Independent units may execute any stage
+in parallel as long as their DAG dependencies are satisfied.
