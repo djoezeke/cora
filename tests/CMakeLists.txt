@@ -236,4 +236,12 @@ target_link_libraries(CoraCodeGenTests PRIVATE Cora Catch2::Catch2WithMain)
 target_compile_features(CoraCodeGenTests PRIVATE cxx_std_17)
 add_test(NAME CoraCodeGenTests COMMAND CoraCodeGenTests)
 
+foreach(CORA_TEST_TARGET
+        CoraCoreTests CoraDiagTests CoraLexerTests CoraParserTests
+        CoraFrontendTests CoraDriverTests CoraSemaTests CoraCodeGenTests)
+    set_target_properties(${CORA_TEST_TARGET} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin"
+    )
+endforeach()
+
 # ===================================================================================

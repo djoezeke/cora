@@ -31,13 +31,15 @@ could be mistaken for current code.
    keys, and execution model.
 2. [`toolchain.md`](toolchain.md) -- manifest, driver, session, build graph, CLI,
    build scripts, testing, benchmarking, package management, and watch mode.
-3. [`structure.md`](structure.md) -- repository and project layout, builtins,
+3. [`packages.md`](packages.md) -- package/workspace manifests, dependency
+   resolution, lockfiles, source providers, and build orchestration.
+4. [`structure.md`](structure.md) -- repository and project layout, builtins,
    `.cora-cache`/`.cora-build` ownership, and generated-file rules.
-4. The stage documents below, in pipeline order.
-5. [`events.md`](events.md), [`cache.md`](cache.md),
+5. The stage documents below, in pipeline order.
+6. [`events.md`](events.md), [`cache.md`](cache.md),
    [`incremental.md`](incremental.md), [`targets.md`](targets.md), and
    [`diagnostics.md`](diagnostics.md) -- the services every stage uses.
-6. [`structs.md`](structs.md), [`processes.md`](processes.md), and
+7. [`structs.md`](structs.md), [`processes.md`](processes.md), and
    [`files.md`](files.md) -- the exhaustive catalogs.
 
 ## Stage map
@@ -80,6 +82,7 @@ Tool workflows built on the same session and cache:
 | Testing | Built-in test discovery, harness, profiles, runners | [`toolchain.md`](toolchain.md#testing) |
 | Benchmarking | Built-in benchmark harness, profiles, baselines | [`toolchain.md`](toolchain.md#benchmarking) |
 | Package manager | Resolve, fetch, verify, lock, vendor, publish | [`toolchain.md`](toolchain.md#package-manager) |
+| Package resolution details | Sources, feature resolver, lockfile, workspace, `build.cora` | [`packages.md`](packages.md) |
 | Repository layout | Source, builtin, test, benchmark, cache, build roots | [`structure.md`](structure.md) |
 
 ## Architecture invariants

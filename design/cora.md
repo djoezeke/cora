@@ -50,10 +50,12 @@ fn main() {
 ├── packages
 │   ├── add_one
 │   │   ├── cora.toml
+│   │   ├── build.cora
 │   │   └── src
 │   │       └── lib.cora
 │   └── adder
 │       ├── cora.toml
+│       ├── build.cora
 │       └── src
 │           └── main.cora
 ├── .cora-cache
@@ -67,22 +69,27 @@ only needed for generated sources, custom tools, or packaging:
 
 ```sh
 cora build
+cora pkg build
 cora run
 cora test --filter garden
 cora bench --save-baseline benches/baseline.json
-cora add garden-core --features std
-cora vendor
+cora pkg init backyard --bin
+cora pkg add garden-core --features std
+cora pkg vendor
 ```
 
 - `cora test` and `cora bench` use the same compiler, target model, and cache as
   `cora build`; they are not separate toolchains.
-- `cora add`, `cora remove`, `cora update`, `cora fetch`, and `cora vendor`
-  manage dependencies and `cora.lock`; they never compile code.
+- `cora pkg build` is an alias for `cora build`; both invoke the same build
+  orchestrator.
+- `cora pkg add`, `remove`, `update`, `fetch`, and `vendor` manage dependencies
+  and `cora.lock`; they do not compile code.
 - `.cora-cache` holds the content-addressed cache for every stage.
 - `.cora-build` holds executables, libraries, objects, manifests, and reports.
 
 See [`structure.md`](structure.md) for the complete repository and project
-layout, and [`toolchain.md`](toolchain.md) for command behavior.
+layout, [`toolchain.md`](toolchain.md) for command behavior, and
+[`packages.md`](packages.md) for package resolution and build orchestration.
 
 ## Macros
 

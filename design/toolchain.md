@@ -1,8 +1,8 @@
 # Driver, session, and build planning
 
-> Status: **Partial**. `cora::driver::Driver` exists as a stub. The manifest,
-> build graph, watch mode, and session services are the target design described
-> here.
+> Status: **Partial**. The C++ driver handles current compile, format, and vet
+> workflows. The manifest, query-backed build graph, package manager, watch
+> mode, and session services are the target design described here.
 
 The toolchain is one program with one manifest format. The `cora` executable
 does not shell out to a second build system for the default build. It loads the
@@ -259,6 +259,32 @@ Planning steps:
 The command line is stable; flags are inputs to the `BuildRequest` and to the
 cache key. Every flag that changes semantics must be canonicalized.
 
+The `Cora` CMake target is a shared library. The `cora`, `cora-fmt`,
+`cora-vet`, and future first-party tools link to that library and are emitted
+beside it in the build/install `bin` directory. This keeps command behavior in
+one implementation and lets external tools embed the same public compiler API.
+The installed public headers are provided under `include/Cora`.
+
+The driver handles built-in commands directly, except commands intentionally
+owned by a sibling first-party executable. `cora vet ARGS...` invokes
+`cora-vet ARGS...`. For an otherwise unknown command `NAME`, it looks only for
+`cora-NAME` beside the running `cora` executable and forwards the remaining
+arguments as an argv vector (never through a shell). Missing tools are reported
+as unknown commands. An existing path remains eligible as a source/project
+input, and options such as `--emit` are parsed by `cora` itself.
+
+## Query-based compilation
+
+The driver translates parsed arguments and discovered project state into a
+canonical `BuildRequest`; it does not own mutable compiler state. Compilation
+is modeled as queries over immutable inputs: source snapshots and the resolved
+manifest/lockfile feed module discovery, frontend artifacts, semantic
+interfaces, backend units, and linking. Query keys include the content digests
+and semantic options of their inputs. Repeated requests reuse verified
+artifacts, while edits invalidate only dependent queries. The task graph and
+session/cache contracts are described in [`pipeline.md`](pipeline.md) and
+[`cache.md`](cache.md).
+
 ```text
 cora build [paths] [--target TRIPLE]... [--backend NAME]... [--profile NAME]
            [--release] [--features LIST] [--no-default-features]
@@ -278,6 +304,13 @@ cora doc [paths] [--out-dir DIR]
 cora package [--list] [--verify]
 cora clean [--all]
 cora cache stats|verify|gc|clean|export|import
+cora pkg init [PATH] [--lib|--bin]
+cora pkg add SPEC [--dev] [--optional] [--features LIST]
+cora pkg remove NAME
+cora pkg update [NAME]
+cora pkg fetch [--locked|--frozen|--offline]
+cora pkg tree
+cora pkg build [BUILD OPTIONS]
 cora new PATH [--lib|--bin]
 cora init [--lib|--bin]
 cora add SPEC [--dev] [--optional] [--features LIST]
@@ -425,8 +458,8 @@ Rules:
 1. The build script is optional; if absent, targets come from `cora.toml` and
    convention.
 2. The script may add targets and steps but cannot add dependencies. Dependency
-   resolution remains in `cora.toml` and `cora.lock`, so `cora add` is still the
-   only way to change the resolved graph.
+   resolution remains in `cora.toml` and `cora.lock`, so `cora pkg add` (or its
+   top-level alias) is still the only way to change the resolved graph.
 3. Every action declares its inputs and outputs. Undeclared reads, writes,
    network access, wall-clock time, randomness, and environment access are
    errors in deterministic mode.
@@ -515,6 +548,16 @@ outputs.
 Commands:
 
 ```text
+cora pkg init [PATH] [--lib|--bin]
+cora pkg add SPEC [--dev] [--optional] [--features LIST]
+cora pkg remove NAME
+cora pkg update [NAME]
+cora pkg fetch [--locked|--frozen|--offline]
+cora pkg tree
+cora pkg build [BUILD OPTIONS]
+cora pkg vendor
+
+# Existing top-level spellings may remain aliases during migration:
 cora new PATH [--lib|--bin]
 cora init [--lib|--bin]
 cora add SPEC [--dev] [--optional] [--features LIST]
@@ -529,26 +572,39 @@ cora search QUERY
 cora yank NAME@VERSION
 ```
 
+`cora pkg build` is an alias for the integrated `cora build` workflow, not a
+package archive command. Both use the same resolver, build planner, cache,
+build-script runner, scheduler, and publisher. Archive creation and publishing
+remain separate package operations.
+
 Resolution rules:
 
-1. Select one version per package that satisfies every requirement in the
-   workspace. A conflict reports the full requirement chain.
-2. Record package name, version, source kind, checksum, features, and toolchain
-   version in `cora.lock`.
-3. Registry dependencies require a checksum; a mismatch aborts the build. Git
-   dependencies pin a revision; path dependencies are workspace-local.
+1. Reuse locked versions when they still satisfy all constraints; otherwise
+   choose the highest compatible versions deterministically. Prefer a shared
+   version when possible, but permit multiple versions when requirements
+   conflict. Diagnostics show the full requirement chain.
+2. Record package identity, version, source revision/digest, dependency edges,
+   selected features, and resolver/lock format versions in `cora.lock`.
+3. Registry archives require a verified checksum; git dependencies pin a
+   revision; path dependencies are local and their content digests participate
+   in build keys.
 4. `--locked` rejects lockfile changes; `--frozen` also forbids network access;
-   `--offline` uses only `.cora-cache/packages` and `vendor/`.
+   `--offline` uses only cached and local sources.
 5. `vendor/` is an explicit, checksum-verified source mirror and is never
    written implicitly.
-6. A registry dependency's `build.cora` is denied unless policy allows it.
-7. `cora package` builds a reproducible distribution archive from the current
-   build; `cora publish` uploads that verified archive. Neither recompiles.
+6. Registry dependencies' `build.cora` scripts are denied unless workspace
+   policy explicitly allows them.
+7. `cora package` builds a reproducible distribution archive from verified
+   outputs; `cora publish` uploads that archive. Neither recompiles.
 
 Package archives contain source, `cora.toml`, optional `build.cora`, tests,
 benches, README, and license. They exclude `cora.lock`, `.cora-cache`,
 `.cora-build`, and generated files. The registry index stores the archive
 digest; the lockfile pins it.
+
+See [`packages.md`](packages.md) for the package identity model, feature
+resolution, source-provider boundary, lockfile contract, and `build.cora`
+orchestration design.
 
 ## Watch mode
 

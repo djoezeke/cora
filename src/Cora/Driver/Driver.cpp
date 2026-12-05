@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <argparse.h>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -26,7 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -35,6 +37,20 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <process.h>
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace cora::driver
 {
@@ -91,6 +107,177 @@ namespace cora::driver
             if (code)
                 absolute = path;
             return absolute.lexically_normal();
+        }
+
+        [[nodiscard]] static fs::path executable_path(const char *argv0)
+        {
+#ifdef _WIN32
+            constexpr std::size_t executable_path_buffer_size = 32768;
+            std::vector<wchar_t> buffer(executable_path_buffer_size, L'\0');
+            const DWORD length = GetModuleFileNameW(
+                nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+            if (length > 0 && length < buffer.size())
+            {
+                return fs::path{
+                    std::wstring(buffer.data(), length,
+                                 std::allocator<wchar_t>{}),
+                    fs::path::auto_format};
+            }
+#elif defined(__APPLE__)
+            std::uint32_t size = 0;
+            (void)_NSGetExecutablePath(nullptr, &size);
+            if (size > 0)
+            {
+                std::vector<char> buffer(size, '\0');
+                if (_NSGetExecutablePath(buffer.data(), &size) == 0)
+                {
+                    return normalize(fs::path(buffer.data()));
+                }
+            }
+#else
+            constexpr std::size_t executable_path_buffer_size = 4096;
+            std::vector<char> buffer(executable_path_buffer_size, '\0');
+            const ssize_t length =
+                readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
+            if (length > 0)
+            {
+                buffer[static_cast<std::size_t>(length)] = '\0';
+                return fs::path(buffer.data());
+            }
+#endif
+            if (argv0 == nullptr || *argv0 == '\0')
+            {
+                return {};
+            }
+            const fs::path invoked(argv0, fs::path::auto_format);
+            return normalize(invoked.is_absolute()
+                                 ? invoked
+                                 : fs::current_path() / invoked);
+        }
+
+        [[nodiscard]] static bool is_command_token(std::string_view value)
+        {
+            if (value.empty())
+            {
+                return false;
+            }
+            for (const unsigned char character : value)
+            {
+                if (std::isalnum(character) == 0 && character != '-' &&
+                    character != '_')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] static fs::path sibling_tool_path(
+            const fs::path &executable, std::string_view tool_name)
+        {
+            if (executable.empty())
+            {
+                return {};
+            }
+            std::string filename(tool_name);
+#ifdef _WIN32
+            filename += ".exe";
+#endif
+            const fs::path tool = executable.parent_path() / filename;
+            std::error_code code;
+            if (!fs::is_regular_file(tool, code))
+            {
+                return {};
+            }
+#ifndef _WIN32
+            if (access(tool.c_str(), X_OK) != 0)
+            {
+                return {};
+            }
+#endif
+            return tool;
+        }
+
+        [[nodiscard]] static int launch_tool(const fs::path &tool, int argc,
+                                             const char *const *argv,
+                                             int first_argument,
+                                             std::ostream &err)
+        {
+            std::vector<const char *> child_arguments;
+            child_arguments.reserve(static_cast<std::size_t>(
+                argc - first_argument + 1));
+            const std::string tool_string = tool.string();
+            child_arguments.push_back(tool_string.c_str());
+            for (int index = first_argument; index < argc; ++index)
+            {
+                child_arguments.push_back(argv[index]);
+            }
+            child_arguments.push_back(nullptr);
+
+#ifdef _WIN32
+            const intptr_t result =
+                _spawnv(_P_WAIT, tool_string.c_str(), child_arguments.data());
+            if (result == -1)
+            {
+                const std::error_code launch_error(
+                    errno, std::generic_category());
+                err << "cora: failed to launch " << tool.string() << ": "
+                    << launch_error.message() << '\n';
+                return 2;
+            }
+            return static_cast<int>(result);
+#else
+            std::vector<char *> mutable_arguments;
+            mutable_arguments.reserve(child_arguments.size());
+            for (const char *argument : child_arguments)
+                mutable_arguments.push_back(const_cast<char *>(argument));
+
+            const pid_t child = fork();
+            if (child < 0)
+            {
+                const std::error_code launch_error(
+                    errno, std::generic_category());
+                err << "cora: failed to launch " << tool.string() << ": "
+                    << launch_error.message() << '\n';
+                return 2;
+            }
+            if (child == 0)
+            {
+                execv(tool.c_str(), mutable_arguments.data());
+                _exit(127);
+            }
+
+            int status = 0;
+            while (waitpid(child, &status, 0) < 0)
+            {
+                if (errno == EINTR)
+                    continue;
+                const std::error_code wait_error(
+                    errno, std::generic_category());
+                err << "cora: failed waiting for " << tool.string() << ": "
+                    << wait_error.message() << '\n';
+                return 2;
+            }
+            if (WIFEXITED(status))
+                return WEXITSTATUS(status);
+            if (WIFSIGNALED(status))
+                return 128 + WTERMSIG(status);
+            return 2;
+#endif
+        }
+
+        [[nodiscard]] static int delegate_tool(
+            std::string_view tool_name, int argc, const char *const *argv,
+            int first_argument, const fs::path &executable, std::ostream &err)
+        {
+            const fs::path tool = sibling_tool_path(executable, tool_name);
+            if (tool.empty())
+            {
+                err << "cora: required tool '" << tool_name
+                    << "' was not found beside the cora executable\n";
+                return 2;
+            }
+            return launch_tool(tool, argc, argv, first_argument, err);
         }
 
         [[nodiscard]] std::optional<EmitKind> parseEmit(std::string_view text,
@@ -277,17 +464,18 @@ namespace cora::driver
                                 candidates.push_back(manifest->root / "src" /
                                                      relative);
                                 candidates.push_back(manifest->root / relative);
-                                fs::path library_root = manifest->root;
-                                while (!library_root.empty())
-                                {
-                                    candidates.push_back(library_root / "lib" /
-                                                         relative);
-                                    const fs::path parent =
-                                        library_root.parent_path();
-                                    if (parent == library_root)
-                                        break;
-                                    library_root = parent;
-                                }
+                            }
+                            fs::path library_root =
+                                manifest ? manifest->root : path.parent_path();
+                            while (!library_root.empty())
+                            {
+                                candidates.push_back(library_root / "lib" /
+                                                     relative);
+                                const fs::path parent =
+                                    library_root.parent_path();
+                                if (parent == library_root)
+                                    break;
+                                library_root = parent;
                             }
                             for (const fs::path &possible : candidates)
                             {
@@ -502,6 +690,68 @@ namespace cora::driver
                 return fallback;
             const mytoml::toml &value = table->at(key);
             return value.is_integer() ? value.as_integer() : fallback;
+        }
+
+        [[nodiscard]] static std::string join_function_signature_lines(
+            std::string_view source, const ast::AST &syntax)
+        {
+            std::string result;
+            std::size_t copied_until = 0;
+            for (std::size_t index = 0; index + 1 < syntax.tokens.size(); ++index)
+            {
+                const auto current_index =
+                    static_cast<ast::Node::TIndex>(index);
+                const auto next_index =
+                    static_cast<ast::Node::TIndex>(index + 1);
+                const Token current = syntax.token(current_index);
+                const Token next = syntax.token(next_index);
+                if (current.tag == Token::Tag::T_EOF ||
+                    next.tag == Token::Tag::T_EOF ||
+                    current.loc.end > next.loc.start)
+                    continue;
+
+                const std::string_view current_text = syntax.tokenText(current_index);
+                const bool signature_continuation =
+                    current_text == "pub" || current_text == "export" ||
+                    current_text == "extern" || current_text == "func" ||
+                    current_text == "fn" ||
+                    (current.tag == Token::Tag::T_IDENT &&
+                     next.tag == Token::Tag::T_LPAREN) ||
+                    (current.tag == Token::Tag::T_RPAREN &&
+                     next.tag == Token::Tag::T_ARROW) ||
+                    (current.tag == Token::Tag::T_ARROW &&
+                     next.tag == Token::Tag::T_IDENT) ||
+                    (current.tag == Token::Tag::T_IDENT &&
+                     next.tag == Token::Tag::T_LCURLY);
+                if (!signature_continuation)
+                    continue;
+
+                const std::string_view gap =
+                    source.substr(current.loc.end,
+                                  next.loc.start - current.loc.end);
+                if (gap.find_first_of("\r\n") == std::string_view::npos)
+                    continue;
+                bool whitespace_only = true;
+                for (const unsigned char character : gap)
+                {
+                    if (!std::isspace(character))
+                    {
+                        whitespace_only = false;
+                        break;
+                    }
+                }
+                if (!whitespace_only || current.loc.end < copied_until)
+                    continue;
+
+                result.append(source.substr(copied_until,
+                                            current.loc.end - copied_until));
+                result.push_back(' ');
+                copied_until = next.loc.start;
+            }
+            if (copied_until == 0)
+                return std::string(source);
+            result.append(source.substr(copied_until));
+            return result;
         }
 
         [[nodiscard]] static std::string format_source(
@@ -739,8 +989,24 @@ namespace cora::driver
                         printParseErrors(err, source_manager, file);
                         return 1;
                     }
+                    const std::string joined =
+                        join_function_signature_lines(source, syntax);
+                    core::SourceManager formatted_sources;
+                    const auto formatted_file =
+                        formatted_sources.add_virtual_file(path.string(), joined);
+                    diag::DiagnosticEngine formatted_diagnostics;
+                    parser::Parser formatted_parser(formatted_sources,
+                                                    formatted_diagnostics);
+                    const ast::AST &formatted_syntax =
+                        formatted_parser.parse(formatted_file);
+                    if (!formatted_syntax.errors.empty())
+                    {
+                        ParsedFile file{path, formatted_syntax};
+                        printParseErrors(err, formatted_sources, file);
+                        return 1;
+                    }
                     const std::string formatted =
-                        format_source(source, syntax,
+                        format_source(joined, formatted_syntax,
                                       static_cast<std::size_t>(configured_width),
                                       config_bool(settings, "use_tabs", false));
                     if (formatted == source)
@@ -953,19 +1219,60 @@ namespace cora::driver
     int Driver::run(int argc, const char *const *argv, std::ostream &out,
                     std::ostream &err) const
     {
-        if (argc > 1 &&
-            (std::string_view(argv[1]) == "fmt" ||
-             std::string_view(argv[1]) == "vet"))
+        const fs::path executable =
+            executable_path(argc > 0 ? argv[0] : nullptr);
+        const std::string executable_name = executable.stem().string();
+        if (executable_name == "cora-fmt" || executable_name == "cora-vet")
         {
-            const std::string_view tool = argv[1];
             std::vector<const char *> tool_arguments;
-            tool_arguments.reserve(static_cast<std::size_t>(argc - 1));
+            tool_arguments.reserve(static_cast<std::size_t>(argc + 1));
+            const std::string_view tool =
+                executable_name == "cora-fmt" ? "fmt" : "vet";
             tool_arguments.push_back(tool == "fmt" ? "cora fmt" : "cora vet");
-            for (int index = 2; index < argc; ++index)
+            for (int index = 1; index < argc; ++index)
                 tool_arguments.push_back(argv[index]);
             return run_tool_command(tool,
                                     static_cast<int>(tool_arguments.size()),
                                     tool_arguments.data(), out, err);
+        }
+
+        if (argc > 1 && std::string_view(argv[1]) == "vet")
+        {
+            return delegate_tool("cora-vet", argc, argv, 2, executable, err);
+        }
+
+        if (argc > 1 && std::string_view(argv[1]) == "fmt")
+        {
+            std::vector<const char *> tool_arguments;
+            tool_arguments.reserve(static_cast<std::size_t>(argc - 1));
+            tool_arguments.push_back("cora fmt");
+            for (int index = 2; index < argc; ++index)
+                tool_arguments.push_back(argv[index]);
+            return run_tool_command("fmt",
+                                    static_cast<int>(tool_arguments.size()),
+                                    tool_arguments.data(), out, err);
+        }
+
+        if (argc > 1 && argv[1][0] != '-' && is_command_token(argv[1]))
+        {
+            const std::string_view command = argv[1];
+            const bool builtin = command == "build" || command == "check" ||
+                                 command == "help";
+            std::error_code code;
+            const bool existing_input = fs::exists(fs::path(argv[1]), code);
+            if (!builtin && !existing_input)
+            {
+                const std::string tool_name = "cora-" + std::string(command);
+                const fs::path tool = sibling_tool_path(executable, tool_name);
+                if (!tool.empty())
+                {
+                    return launch_tool(tool, argc, argv, 2, err);
+                }
+                err << "cora: unknown command '" << command
+                    << "' (no sibling executable named '" << tool_name
+                    << "' was found)\n";
+                return 2;
+            }
         }
 
         argparse::ArgumentParser parser(

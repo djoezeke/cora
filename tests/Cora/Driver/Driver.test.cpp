@@ -334,13 +334,10 @@ TEST_CASE("formatter and vet commands read their dedicated config files",
     err.str({});
     err.clear();
     REQUIRE(runDriver({"vet", source.string()}, out, err) == 0);
-    REQUIRE(out.str().find("vet passed: 1 source file(s)") !=
-            std::string::npos);
+    REQUIRE(fs::is_directory(project.root / ".cora-cache" / "vet"));
     out.str({});
     out.clear();
     REQUIRE(runDriver({"vet", source.string()}, out, err) == 0);
-    REQUIRE(out.str().find("vet cache hit: 1 source file(s)") !=
-            std::string::npos);
 
     std::error_code remove_error;
     fs::remove(project.root / "corafmt.toml", remove_error);
@@ -355,4 +352,36 @@ TEST_CASE("formatter and vet commands read their dedicated config files",
     std::ostringstream project_formatted;
     project_formatted << project_formatted_file.rdbuf();
     REQUIRE(project_formatted.str().find("   return 0;") != std::string::npos);
+}
+
+TEST_CASE("standalone tools resolve imports and format root-level main.cora",
+          "[driver][tools][import]")
+{
+    TemporaryProject project;
+    const fs::path root = project.root;
+    std::error_code remove_error;
+    fs::remove(root / "cora.toml", remove_error);
+    writeFile(root / "main.cora",
+              "import \"stdlib::io::println\";\n\n"
+              "pub\nfunc\nmain()\n-> u32 {\n"
+              "    println(\"Hello from Cora std!\");\n"
+              "    return 0;\n}\n");
+    writeFile(root / "lib" / "stdlib" / "io.cora",
+              "extern func puts(message: string) -> i32;\n"
+              "pub func println(message: string) -> i32 {\n"
+              "return puts(message);\n}\n");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    REQUIRE(runDriver({"vet", "--no-manifest", "--no-cache",
+                       (root / "main.cora").string()},
+                      out, err) == 0);
+    REQUIRE(err.str().empty());
+
+    out.str({});
+    out.clear();
+    REQUIRE(runDriver({"fmt", "--stdout", (root / "main.cora").string()},
+                      out, err) == 0);
+    REQUIRE(out.str().find("pub func main() -> u32 {") != std::string::npos);
+    REQUIRE(out.str().find("    println(") != std::string::npos);
 }

@@ -191,8 +191,8 @@ member manifest does not carry its own lockfile.
 
 `cora.toml` is the only file that may add a dependency. `build.cora` may select
 and configure targets, but it cannot silently resolve a new package; that would
-make the lockfile incomplete and the build non-reproducible. `cora add` and
-`cora remove` update the manifest and lockfile together.
+make the lockfile incomplete and the build non-reproducible. `cora pkg add` and
+`cora pkg remove` update the manifest and lockfile together.
 
 ## Cache and build roots
 
@@ -475,6 +475,13 @@ publishing; it does not own compilation or output publication.
 Commands:
 
 ```text
+cora pkg init [PATH] [--lib|--bin]
+cora pkg add SPEC [--dev] [--optional] [--features LIST]
+cora pkg remove NAME
+cora pkg update [NAME]
+cora pkg fetch [--locked|--frozen|--offline]
+cora pkg tree
+cora pkg build [BUILD OPTIONS]
 cora new PATH [--lib|--bin]
 cora init [--lib|--bin]
 cora add SPEC [--dev] [--optional] [--features LIST]

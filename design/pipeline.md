@@ -171,8 +171,10 @@ stages. They are workflows built on S00-S14:
   profile, then executes them with the builtin harness or a configured runner.
 - `cora bench` builds benchmark targets with the `bench` profile, then measures
   them with the builtin harness.
-- `cora add/remove/update/fetch/vendor` resolves and verifies packages before
-  S00; it never compiles code.
+- `cora pkg add/remove/update/fetch/vendor` resolves and verifies packages
+  before S00; top-level legacy spellings may alias these commands. They never
+  compile code.
+- `cora pkg build` is an alias for `cora build` and uses the same S00-S14 graph.
 - `cora package` reads the S14 build manifest and creates an archive; it never
   recompiles.
 - `build.cora` is evaluated by S00 and extends the plan; it cannot bypass the

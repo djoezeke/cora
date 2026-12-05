@@ -209,6 +209,7 @@ A single `cora` driver provides:
 
 - `cora build`, `cora check`, `cora run`, `cora test`, and `cora bench`;
 - `cora fmt` and `cora doc`;
+- `cora pkg init/add/remove/update/fetch/tree/build` for package workflows;
 - `cora new`, `cora init`, `cora add`, `cora remove`, `cora update`,
   `cora fetch`, `cora vendor`, and `cora publish`;
 - `cora package` and dependency resolution;

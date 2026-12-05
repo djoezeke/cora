@@ -3098,7 +3098,7 @@ This ensures that a crate cannot add implementations that would conflict with im
 
 15.3.2 **Semantic versioning**: package versions are of the form `MAJOR.MINOR.PATCH`. A change in `MAJOR` indicates a breaking change; `MINOR` adds backward-compatible features; `PATCH` fixes bugs without changing the API. A version requirement such as `^1.2.3` accepts `1.x.y` with `x >= 2` and `y` any.
 
-15.3.3 **Version resolution**: the package manager **MUST** select a single version of each package that satisfies all version requirements from the dependency graph. If no such version exists, the resolution fails and the package cannot be built.
+15.3.3 **Version resolution**: the package manager **MUST** select versions that satisfy all version requirements in the dependency graph. It **SHOULD** reuse one version when the requirements are compatible, but **MAY** select multiple versions of the same package when requirements cannot be unified. Each selected package version and source **MUST** have a distinct package identity in the resolved graph. If any requirement cannot be satisfied, resolution fails and the package cannot be built.
 
 15.3.4 **Lockfile**: the resolved versions of all dependencies are recorded in a lockfile, which **MUST** be used for reproducible builds. An implementation **MUST** produce a lockfile after a successful resolution and **MUST** use it for subsequent builds unless the manifest changes.
 

@@ -1,3 +1,5 @@
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 set(CORA_DIAG_SOURCES
     Cora/Diag/Diagnostic.cpp
     Cora/Diag/DiagnosticBuilder.cpp
@@ -115,7 +117,7 @@ set(CORA_LIBRARY_SOURCES
     Cora/Sema/Types.cpp
 )
 
-add_library(Cora STATIC ${CORA_LIBRARY_SOURCES})
+add_library(Cora SHARED ${CORA_LIBRARY_SOURCES})
 
 target_include_directories(Cora
     PUBLIC
@@ -128,6 +130,11 @@ target_include_directories(Cora SYSTEM PRIVATE
 
 target_compile_features(Cora PUBLIC cxx_std_17)
 target_link_libraries(Cora PUBLIC CoraParser CoraDiag CoraLexer CoraMytoml)
+set_target_properties(Cora PROPERTIES
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin"
+    LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin"
+)
 
 if (MSVC)
     target_compile_options(Cora PRIVATE /W4 /permissive-)
