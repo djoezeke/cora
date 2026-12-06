@@ -1,3 +1,5 @@
+#include <Cora/Core/DiagnosticEmitter.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Support/SourceManager.h>
@@ -151,4 +153,109 @@ TEST_CASE("Lexer failures produce parser errors and malformed AST nodes",
             cora::ast::Node::Tag::Malformed;
     }
     REQUIRE(has_malformed_node);
+}
+
+TEST_CASE("Lexer and parser errors use the diagnostic engine",
+          "[parser][diagnostics]")
+{
+    SourceManager sources;
+    const FileID id = sources.add_virtual_file(
+        "diagnostics.cora", "@\npub func main( {\n");
+    const auto *file = sources.get_file(id);
+    REQUIRE(file != nullptr);
+
+    cora::ast::AST ast;
+    ast.file_id = id;
+    ast.source.assign(file->GetContent());
+    ast.tokens = cora::lexer::Lexer(ast.source).lex();
+    Parser parser(ast);
+    (void)parser.parse();
+
+    std::ostringstream output;
+    cora::diag::DiagnosticEngine diagnostics;
+    diagnostics.add_output(cora::diag::DiagnosticFormat::Terminal, sources,
+                           output);
+    cora::parser::reportDiagnostics(ast, diagnostics);
+    diagnostics.finish();
+
+    INFO(output.str());
+    REQUIRE(diagnostics.error_count() >= 2);
+    const std::string rendered = output.str();
+    const std::size_t lexer_error =
+        rendered.find("invalid token: unknown character [E1005]");
+    REQUIRE(lexer_error != std::string::npos);
+    REQUIRE(output.str().find("[E2001]") != std::string::npos);
+    REQUIRE(output.str().find("Correct the syntax at the highlighted "
+                              "location") != std::string::npos);
+    const std::size_t following_parser_error =
+        rendered.find("diagnostics.cora:2:16", lexer_error);
+    REQUIRE(following_parser_error != std::string::npos);
+    REQUIRE(rendered.substr(lexer_error,
+                            following_parser_error - lexer_error)
+                .find("Correct the syntax") == std::string::npos);
+}
+
+TEST_CASE("Parser repairs delimiters and continues after syntax errors",
+          "[parser][recovery]")
+{
+    Fixture fixture;
+    const cora::ast::AST &ast = fixture.parse(
+        "pub func inserted() -> u32 { return (1; }\n"
+        "pub func deleted() -> u32 { return (2 3); }\n"
+        "pub func replaced() -> u32 { return (4]; }\n"
+        "pub func later() -> u32 { return 5; }\n",
+        "recovery.cora");
+
+    REQUIRE(ast.decls.size() == 4);
+    REQUIRE(ast.errors.size() == 3);
+}
+
+TEST_CASE("Lexer errors render specific diagnostics with colored snippets",
+          "[parser][diagnostics][lexer]")
+{
+    struct LexerFailure
+    {
+        std::string source;
+        cora::diag::DiagID id;
+        std::string_view code;
+        std::string_view message;
+    };
+
+    const LexerFailure failures[] = {
+        {"let value := \"broken\n", cora::diag::DiagID::err_unterminated_string,
+         "E1001", "unterminated string literal"},
+        {"let value := 'x\n", cora::diag::DiagID::err_unterminated_char,
+         "E1002", "unterminated character literal"},
+        {"/* broken", cora::diag::DiagID::err_unterminated_comment,
+         "E1006", "unterminated block comment"},
+    };
+
+    Fixture fixture;
+    std::ostringstream rendered;
+    for (std::size_t index = 0; index < std::size(failures); ++index)
+    {
+        const LexerFailure &failure = failures[index];
+        const cora::ast::AST &ast = fixture.parse(
+            failure.source, "lexer-error-" + std::to_string(index) + ".cora");
+        REQUIRE(ast.errors.size() == 1);
+        REQUIRE(ast.errors.front().id == failure.id);
+
+        cora::diag::DiagnosticEngine diagnostics;
+        diagnostics.add_output(cora::diag::DiagnosticFormat::Terminal,
+                               fixture.sm, rendered);
+        cora::parser::reportDiagnostics(ast, diagnostics);
+        diagnostics.finish();
+    }
+
+    const std::string output = rendered.str();
+    for (const LexerFailure &failure : failures)
+    {
+        REQUIRE(output.find(failure.code) != std::string::npos);
+        REQUIRE(output.find(failure.message) != std::string::npos);
+    }
+    REQUIRE(output.find("let value := \"broken") != std::string::npos);
+    REQUIRE(output.find("let value := 'x") != std::string::npos);
+    REQUIRE(output.find("/* broken") != std::string::npos);
+    REQUIRE(output.find("\033[1;31m") != std::string::npos);
+    REQUIRE(output.find("\033[0m") != std::string::npos);
 }

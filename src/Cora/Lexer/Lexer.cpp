@@ -570,6 +570,7 @@ namespace cora::lexer
     {
         ++m_pos;
         bool invalid_escape = false;
+        bool unescaped_control = false;
         std::size_t character_count = 0;
         while (m_pos < m_source.size())
         {
@@ -578,6 +579,9 @@ namespace cora::lexer
             {
                 if (invalid_escape)
                     return makeToken(Token::Tag::T_ERR_INVALID_ESCAPE_SEQUENCE,
+                                     start);
+                if (unescaped_control)
+                    return makeToken(Token::Tag::T_ERR_UNESCAPED_CONTROL_CHAR,
                                      start);
                 if (quote == '\'' && character_count == 0)
                     return makeToken(Token::Tag::T_ERR_EMPTY_CHAR_LITERAL, start);
@@ -596,8 +600,8 @@ namespace cora::lexer
             }
             if (static_cast<unsigned char>(c) < 0x20)
             {
-                return makeToken(Token::Tag::T_ERR_UNESCAPED_CONTROL_CHAR,
-                                 start);
+                unescaped_control = true;
+                continue;
             }
             if (c == '\\')
             {

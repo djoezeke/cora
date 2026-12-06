@@ -1,4 +1,5 @@
 #include <Cora/Core/DiagnosticCodes.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Support/ImportSyntax.h>
@@ -165,16 +166,21 @@ namespace cora::parser
             const Tag tag = m_ast.tokens.tag(index);
             if (tag > Tag::ERROR_START && tag < Tag::ERROR_END)
             {
-                DiagID id = DiagID::err_invalid_char;
+                DiagID id = DiagID::err_invalid_token;
                 if (tag == Tag::T_ERR_UNTERMINATED_STRING)
                     id = DiagID::err_unterminated_string;
                 else if (tag == Tag::T_ERR_UNTERMINATED_CHAR)
                     id = DiagID::err_unterminated_char;
+                else if (tag == Tag::T_ERR_UNTERMINATED_COMMENT)
+                    id = DiagID::err_unterminated_comment;
                 else if (tag == Tag::T_ERR_INVALID_UTF8)
                     id = DiagID::err_invalid_utf8;
-                report(id, tokenSpan(static_cast<Node::TIndex>(index)),
-                       "invalid token: " +
-                           std::string(token_display_name(tag)));
+                const std::string message =
+                    id == DiagID::err_invalid_token
+                        ? format_diag(id,
+                                      std::string_view(token_display_name(tag)))
+                        : format_diag(id);
+                report(id, tokenSpan(static_cast<Node::TIndex>(index)), message);
             }
         }
 
@@ -299,6 +305,36 @@ namespace cora::parser
             return true;
         }
         errorExpected(tag);
+
+        if (!m_config.errorRecovery || !m_emitting)
+        {
+            return false;
+        }
+
+        if (isClosing(tag) && isClosing(peekTag()))
+        {
+            (void)advance();
+            return true;
+        }
+
+        if (isClosing(tag))
+        {
+            const Tag found = peekTag();
+            if (found == Tag::T_SEMI || found == Tag::T_COMMA ||
+                found == Tag::T_LCURLY || found == Tag::T_RCURLY ||
+                found == Tag::T_ELSE || found == Tag::T_EOF)
+            {
+                return true;
+            }
+        }
+
+        if (!atEnd() && !isOpen(peekTag()) && !isClosing(peekTag()) &&
+            peekTag(1) == tag)
+        {
+            (void)advance();
+            (void)advance();
+            return true;
+        }
         return false;
     }
 
@@ -1744,6 +1780,11 @@ namespace cora::parser
         const std::size_t start = cursor();
         const Tag tag = peekTag();
 
+        if (tag > Tag::ERROR_START && tag < Tag::ERROR_END)
+        {
+            return makeMalformed();
+        }
+
         if (isLiteral(tag))
         {
             const Node::TIndex token = currentIndex();
@@ -2273,6 +2314,26 @@ namespace cora::parser
     bool Parser::startsDeclaration(Token::Tag tag) noexcept
     {
         return isDeclarationStarter(tag);
+    }
+
+    void reportDiagnostics(const ast::AST &ast,
+                           DiagnosticEngine &diagnostics)
+    {
+        for (const ast::ParseError &error : ast.errors)
+        {
+            DiagnosticBuilder builder = diagnostics.diag(error.id, error.span);
+            if (!builder.active())
+            {
+                continue;
+            }
+
+            builder.message(error.message);
+            if (diag_info(error.id).phase == DiagPhase::Parser)
+            {
+                builder.help("Correct the syntax at the highlighted location "
+                             "and add or change the expected token.");
+            }
+        }
     }
 
 } // namespace cora::parser

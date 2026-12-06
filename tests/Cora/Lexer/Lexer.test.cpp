@@ -72,6 +72,23 @@ TEST_CASE("Lexer returns error tokens and a terminal EOF token", "[lexer][errors
     REQUIRE(lexer.next().tag == Tag::T_EOF);
 }
 
+TEST_CASE("Lexer consumes malformed literals to synchronization boundaries",
+          "[lexer][errors][recovery]")
+{
+    constexpr std::string_view source =
+        "\"bad\ttext\";\n\"missing\nlet after := 1;";
+    const auto tokens = cora::lexer::Lexer(source).lex();
+
+    REQUIRE(tokens.tag(0) == Tag::T_ERR_UNESCAPED_CONTROL_CHAR);
+    REQUIRE(source.substr(tokens.start(0), tokens.end(0) - tokens.start(0)) ==
+            "\"bad\ttext\"");
+    REQUIRE(tokens.tag(1) == Tag::T_SEMI);
+    REQUIRE(tokens.tag(2) == Tag::T_ERR_UNTERMINATED_STRING);
+    REQUIRE(tokens.tag(3) == Tag::T_LET);
+    REQUIRE(tokens.tag(4) == Tag::T_IDENT);
+    REQUIRE(tokens.tag(8) == Tag::T_EOF);
+}
+
 TEST_CASE("Lexer handles UTF-8 identifiers and common literal forms",
           "[lexer][literals][unicode]")
 {

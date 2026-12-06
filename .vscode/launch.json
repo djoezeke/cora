@@ -1,0 +1,49 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug langc (C Backend)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/src/apps/langc/langc.exe",
+      "args": ["examples/hello.lang", "--emit=c", "-o", "build/hello.c"],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "gdb.exe",
+      "preLaunchTask": "CMake: Build"
+    },
+    {
+      "name": "Debug langc (LLVM Backend)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/src/apps/langc/langc.exe",
+      "args": ["examples/hello.lang", "--emit=llvm", "-o", "build/hello.ll"],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "gdb.exe",
+      "preLaunchTask": "CMake: Build"
+    },
+    {
+      "name": "Debug lang-fmt",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/src/apps/lang_fmt/lang_fmt.exe",
+      "args": ["--check", "examples/hello.lang"],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "gdb.exe",
+      "preLaunchTask": "CMake: Build"
+    },
+    {
+      "name": "Debug Compiler Tests",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/unit_tests.exe",
+      "args": ["--break"],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "gdb.exe",
+      "preLaunchTask": "CMake: Build"
+    }
+  ]
+}

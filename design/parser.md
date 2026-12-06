@@ -47,10 +47,15 @@ including lexical error tokens, are recorded in `AST::errors`.
 
 Errors append `ParseError` records with a diagnostic ID, severity, span, and
 message. Recovery synchronizes at statement, member, or top-level boundaries.
+When an expected token is missing, the parser can delete one unexpected token
+when the expected token follows immediately, replace a mismatched closing
+delimiter, or insert a closing delimiter at a synchronization boundary.
 Unexpected lexical or syntactic tokens become `Malformed` nodes, allowing
-later declarations to be parsed. `Config::errorRecovery` controls whether
-parsing continues after the first error; `maxErrors` caps recorded errors
-(`0` is unlimited).
+later declarations to be parsed. Diagnostics remain in `AST::errors` until
+`reportDiagnostics` submits them to the shared diagnostic engine. The bounded
+generic-argument lookahead provides contextual speculation. Configuration
+`errorRecovery` controls whether parsing continues after the first error;
+`maxErrors` caps recorded errors (`0` is unlimited).
 
 ## Configuration
 
@@ -61,10 +66,10 @@ parsing continues after the first error; `maxErrors` caps recorded errors
 
 ## Files
 
-| File | Role |
-| --- | --- |
-| `include/Cora/Parser/Parser.h` | AST-reference parser API |
-| `include/Cora/Parser/Config.h` | Parser options |
-| `src/Cora/Parser/Parser.cpp` | Recursive-descent and Pratt implementation |
-| `include/Cora/AST/AST.h` | AST state and builder API |
-| `tests/Cora/Parser/` | Grammar, AST, and error-recovery tests |
+| File                           | Role                                       |
+| ------------------------------ | ------------------------------------------ |
+| `include/Cora/Parser/Parser.h` | AST-reference parser API                   |
+| `include/Cora/Parser/Config.h` | Parser options                             |
+| `src/Cora/Parser/Parser.cpp`   | Recursive-descent and Pratt implementation |
+| `include/Cora/AST/AST.h`       | AST state and builder API                  |
+| `tests/Cora/Parser/`           | Grammar, AST, and error-recovery tests     |

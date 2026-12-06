@@ -1,5 +1,8 @@
 #include <cora/fmt/Fmt.h>
 #include <mytoml/mytoml.hpp>
+#include <cora/Support/SourceManager.h>
+#include <cora/Support/DiagnosticEngine.h>
+#include <fstream>
 
 using namespace cora;
 using namespace mytoml;
@@ -7,55 +10,53 @@ using namespace mytoml;
 int main(int argc, char **argv)
 {
 
-  auto options =cora::fmt::ParseCommandLineOptions(argc, argv);
+  auto options = cora::fmt::ParseCommandLineOptions(argc, argv);
+auto files = options->get<std::vector<std::string>>("files");
+
+    cora::SourceManager source_manager;
+    cora::diag::DiagnosticEngine diag_engine;
+
+  if (!files.empty()) {
+
+    for (const auto &file : files) {
+        std::ifstream input(file, std::ios::binary);
+        if (!input) {
+            diag_engine.reportError("cannot read file: " + file);
+            return 1;
+        }
+
+        std::string content((std::istreambuf_iterator<char>(input)),
+                            std::istreambuf_iterator<char>());
+        source_manager.add_virtual_file(file, content);
+    }
+
+} else {
+
+  }
+
+  for (const auto &file : files) {
+    auto file_id = source_manager.get_file_id(file);
+    if (!file_id) {
+        diag_engine.reportError("file not found in source manager: " + file);
+        continue;
+    }
+
+    auto source = source_manager.get_source(*file_id);
+    if (!source) {
+        diag_engine.reportError("failed to get source for file: " + file);
+        continue;
+    }
+
+    std::string formatted_source = cora::fmt::format_source(*source);
+
+    if (options->get<bool>("check")) {
+        auto error = cora::fmt::check(file, diag_engine);
+
+        return error ? 1 : 0;
+    } 
     
-  if (!Files.empty()) {
-    std::ifstream ExternalFileOfFiles{std::string(Files)};
-    std::string Line;
-    unsigned LineNo = 1;
-    while (std::getline(ExternalFileOfFiles, Line)) {
-      FileNames.push_back(Line);
-      LineNo++;
-    }
-    errs() << "Clang-formatting " << LineNo << " files\n";
-  }
+    auto error = cora::fmt::format(file,diag_engine);
+    return error ? 1 : 0;
 
-  if (FileNames.empty()) {
-    if (isIgnored(AssumeFileName)) {
-      // The user should be able to expect that running
-      // `cat foo | clang-format --assume-filename foo` and writing the output
-      // to foo will format foo.
-      // Thus, we need to just output stdin untouched if it is ignored.
-      if (!OutputXML)
-        outs() << MemoryBuffer::getSTDIN()->get()->getBuffer();
-      return 0;
-    }
-    return clang::format::format("-", FailOnIncompleteFormat);
   }
-
-  if (FileNames.size() > 1 &&
-      (!Offsets.empty() || !Lengths.empty() || !LineRanges.empty())) {
-    errs() << "error: -offset, -length and -lines can only be used for "
-              "single file.\n";
-    return 1;
-  }
-
-  unsigned FileNo = 1;
-  bool Error = false;
-  for (const auto &FileName : FileNames) {
-    const bool Ignored = isIgnored(FileName);
-    if (ListIgnored) {
-      if (Ignored)
-        outs() << FileName << '\n';
-      continue;
-    }
-    if (Ignored)
-      continue;
-    if (Verbose) {
-      errs() << "Formatting [" << FileNo++ << "/" << FileNames.size() << "] "
-             << FileName << "\n";
-    }
-    Error |= clang::format::format(FileName, FailOnIncompleteFormat);
-  }
-  return Error ? 1 : 0;
 }

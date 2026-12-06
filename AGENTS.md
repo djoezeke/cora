@@ -1,51 +1,26 @@
-# Cora Repository Guide
+## Compiler Architecture Rules
 
-Cora is a system programming language compiler implemented in C++17. Keep
-changes focused, preserve existing behavior unless a change is intentional, and
-do not overwrite unrelated working-tree edits.
+- **Dependency DAG (Strict):**
+  `support` -> `syntax` -> `sema` -> (`codegen_c` | `codegen_llvm`) -> `apps/*`
+  Never introduce circular dependencies or include `codegen_*` headers inside `syntax` or `sema`.
+- **Tool Isolation:**
+  - `lang_fmt` must ONLY link against `mylang::support` and `mylang::syntax`.
+  - `lang_doc` must ONLY link against `mylang::support`, `mylang::syntax`, and `mylang::sema`.
+- **LLVM Isolation:**
+  Do not `#include <llvm/...>` in any public header under `include/mylang/`. Keep all LLVM headers confined to `src/libs/codegen_llvm/`.
+- **Golden Tests:**
+  When changing formatting rules, parser recovery, or C/LLVM code emission, update or add snapshot pairs in `tests/golden/` and run `ctest --test-dir build --output-on-failure`.
+- **Diagnostics:**
+  Never print errors directly to `std::cerr` inside library code; always emit structured diagnostics through `mylang::support::DiagnosticEngine` with exact `SourceSpan` ranges.
 
-## Repository map
+## Runtime & Standard Library Rules
 
-- `include/Cora/` and `src/Cora/` contain public interfaces and compiler
-  implementation, organized by compiler subsystem.
-- `tests/Cora/` contains Catch2 tests organized by subsystem;
-  `tests/fixtures/` contains language inputs used by tests.
-- `tools/cora/` contains the `cora` command-line executable.
-- `design/` and `docs/` contain language and architecture material. Treat
-  design documents as proposals unless the implementation and tests confirm a
-  feature is supported.
+- **ABI Stability (`runtime/`):** Keep `runtime/` strictly C11 (`extern "C"`). Never use C++ exceptions, RTTI, or STL inside `runtime/`.
+- **Stdlib Purity (`stdlib/`):** Implement data structures (`Vec`, `Map`, `String`) in `stdlib/*.lang` on top of `ml_alloc`/`ml_realloc`/`ml_free` rather than hardcoding container logic in C or LLVM codegen.
+- **Stdlib Testing:** Any change to `runtime/` or `stdlib/` must include an end-to-end execution test verifying identical output on both `--emit=c` and `--emit=llvm`.
 
-Trace the current implementation before changing a compiler phase. Do not
-assume every stage described in design documents is implemented or wired into
-the executable.
+## Target-Agnostic Runtime Rules
 
-## Configure, build, and test
-
-From the repository root, configure a Ninja build with tests and a compilation
-database:
-
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-Catch2 is found by CMake or fetched with `FetchContent` when needed. For an
-existing build directory, keep its configured generator and compiler; use a
-separate build directory when changing toolchains.
-
-Format changed C++ files with the repository `.clang-format` configuration.
-Run `clang-tidy -p build` on changed C++ implementation files when the
-compilation database is available. The repository `.clang-tidy` treats enabled
-warnings as errors; distinguish new findings from pre-existing ones.
-
-## Change expectations
-
-- Follow the C++17 requirement and the checked-in clang-format/clang-tidy
-  configuration; see the matching instructions under `.github/instructions/`.
-- For language changes, update the relevant design/grammar material, compiler
-  implementation, regression tests, and user-facing documentation as applicable.
-- Add or update tests at the narrowest affected compiler layer and run the
-  relevant test target(s), then the full CTest suite when practical.
-- Inspect `git status` and the diff before finishing. Do not stage, revert, or
-  modify unrelated user changes or generated build/dependency files.
+- **Zero Platform/Startup Code (`runtime/`):** Never add `main()`, `_start()`, assembly files (`.s`/`.S`), or OS-specific headers (`<stdio.h>`, `<stdlib.h>`, `<windows.h>`, `<unistd.h>`) to `runtime/`.
+- **Freestanding Compilation:** `mylang_rt` must always compile cleanly with `-ffreestanding -fno-builtin`.
+- **Hosted OS Bindings:** Place OS-specific bindings (`malloc`, file I/O, stdout) in `stdlib/std/*.lang` via `extern "C"` declarations, never inside `runtime/`.

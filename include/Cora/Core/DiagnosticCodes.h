@@ -91,6 +91,8 @@ enum class DiagID : std::uint16_t
     warn_unknown_warning_option,
     warn_unknown_diagnostic_option,
     anonymous,
+    err_invalid_token,
+    err_unterminated_comment,
 
     num_diags,
 };
@@ -181,6 +183,8 @@ inline constexpr std::array<DiagInfo, NumDiags> DiagTable = {{
     {"unknown-diagnostic-option", "unknown-diagnostic-option",
      "unknown diagnostic option '%0'", DiagDefault::Warning, DiagPhase::Engine, false},
     {"", "", "", DiagDefault::Error, DiagPhase::Engine, false},
+    {"", "E1005", "invalid token: %0", DiagDefault::Error, DiagPhase::Lexer, false},
+    {"", "E1006", "unterminated block comment", DiagDefault::Error, DiagPhase::Lexer, false},
 }};
 
 static_assert(DiagTable.size() == NumDiags);

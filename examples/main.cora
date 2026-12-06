@@ -1,6 +1,6 @@
 import "stdlib::io::println";
 
 pub func main () -> u32 {
-    println("Hello from Cora std!");
-    return 'a';
+    println("Hello from Cora std!);
+    return 0;
 }

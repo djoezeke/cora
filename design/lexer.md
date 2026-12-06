@@ -64,18 +64,21 @@ treated as trivia. Whitespace is always skipped.
 
 Errors are represented by `T_ERR_*` tags with source spans. The parser can
 therefore report lexical failures and continue building malformed AST nodes
-without a lexer dependency on the diagnostic subsystem. The lexer never
-consumes source outside the offending token/comment/literal and remains usable
-after an error token.
+without a lexer dependency on the diagnostic subsystem. Invalid quoted
+literal contents are consumed through the closing quote; an unclosed
+single-line literal synchronizes at its newline, and an unclosed block comment
+synchronizes at EOF. Numeric and operator scanning consumes the longest
+recognizable malformed token before returning its error tag. The lexer remains
+usable after every error token.
 
 ## Files
 
-| File | Role |
-| --- | --- |
-| `include/Cora/Lexer/Token.h` | Compact token tags and source locations |
-| `include/Cora/Lexer/TokenList.h` | SoA token storage |
-| `include/Cora/Lexer/Config.h` | Lexer options |
-| `include/Cora/Lexer/Lexer.h` | Pull-based lexer API |
-| `src/Cora/Lexer/Lexer.cpp` | Scanner implementation |
-| `src/Cora/Lexer/Token.cpp` | Token tag and display names |
-| `tests/Cora/Lexer/` | Token, list, trivia, and error-token tests |
+| File                             | Role                                       |
+| -------------------------------- | ------------------------------------------ |
+| `include/Cora/Lexer/Token.h`     | Compact token tags and source locations    |
+| `include/Cora/Lexer/TokenList.h` | SoA token storage                          |
+| `include/Cora/Lexer/Config.h`    | Lexer options                              |
+| `include/Cora/Lexer/Lexer.h`     | Pull-based lexer API                       |
+| `src/Cora/Lexer/Lexer.cpp`       | Scanner implementation                     |
+| `src/Cora/Lexer/Token.cpp`       | Token tag and display names                |
+| `tests/Cora/Lexer/`              | Token, list, trivia, and error-token tests |

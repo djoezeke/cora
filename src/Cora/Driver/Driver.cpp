@@ -346,22 +346,6 @@ namespace cora::driver
                 { return diag::is_error_severity(error.severity); });
         }
 
-        void reportParseDiagnostics(const ast::AST &syntax,
-                                    diag::DiagnosticEngine &diagnostics)
-        {
-            for (const ast::ParseError &error : syntax.errors)
-            {
-                diag::DiagnosticBuilder builder =
-                    diagnostics.diag(error.id, error.span);
-                if (builder.active())
-                {
-                    builder.message(error.message)
-                        .help("Correct the syntax at the highlighted location "
-                              "and add or change the expected token.");
-                }
-            }
-        }
-
         void addDiagnosticOutput(diag::DiagnosticEngine &diagnostics,
                                  const core::SourceManager &sources,
                                  std::ostream &err)
@@ -447,7 +431,7 @@ namespace cora::driver
                     lexer::Lexer(parsed.ast.source).lex();
                 parser::Parser parser(parsed.ast);
                 (void)parser.parse();
-                reportParseDiagnostics(parsed.ast, diagnostics);
+                parser::reportDiagnostics(parsed.ast, diagnostics);
                 if (hasParseErrors(parsed.ast) || diagnostics.has_errors())
                 {
                     return false;
@@ -1032,7 +1016,7 @@ namespace cora::driver
                     syntax_ast.tokens = lexer::Lexer(syntax_ast.source).lex();
                     parser::Parser source_parser(syntax_ast);
                     const ast::AST &syntax = source_parser.parse();
-                    reportParseDiagnostics(syntax, diagnostics);
+                    parser::reportDiagnostics(syntax, diagnostics);
                     if (hasParseErrors(syntax))
                     {
                         diagnostics.finish();
@@ -1058,8 +1042,8 @@ namespace cora::driver
                     parser::Parser formatted_parser(formatted_ast);
                     const ast::AST &formatted_syntax =
                         formatted_parser.parse();
-                    reportParseDiagnostics(formatted_syntax,
-                                           formatted_diagnostics);
+                    parser::reportDiagnostics(formatted_syntax,
+                                               formatted_diagnostics);
                     if (hasParseErrors(formatted_syntax))
                     {
                         formatted_diagnostics.finish();

@@ -1,0 +1,17 @@
+import core.mem.{FixedBufferAllocator, Vec};
+
+fn main() -> i32 {
+    // 1. Allocate 1 KB on the stack (or point to a bare-metal SRAM symbol)
+    let mut stack_buf: [1024]u8 = undefined;
+    let mut fba = FixedBufferAllocator::init(stack_buf[..]);
+
+    // 2. Create a Vec<i32> backed by the stack buffer (0 bytes global RAM!)
+    let mut nums = Vec<i32>::new_in(fba.allocator());
+    nums.push(10);
+    nums.push(20);
+    nums.push(30);
+
+    let second = *nums.get(1); // 20
+    nums.deinit();             // Reclaims buffer space cleanly
+    return second;
+}

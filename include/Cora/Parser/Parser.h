@@ -9,6 +9,11 @@
 #include <string_view>
 #include <vector>
 
+namespace cora::diag
+{
+class DiagnosticEngine;
+}
+
 namespace cora::parser
 {
 
@@ -123,6 +128,9 @@ namespace cora::parser
         bool m_emitting = true;
         std::vector<ast::Node::NIndex> m_topLevel;
     };
+
+    void reportDiagnostics(const ast::AST &ast,
+                           cora::diag::DiagnosticEngine &diagnostics);
 
 } // namespace cora::parser
 
