@@ -1,4 +1,6 @@
 #include <Cora/Driver/Driver.h>
+#include <cora/fmt/Fmt.h>
+#include <cora/vet/Vet.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -80,6 +82,26 @@ pub func add(a: u32, b: u32) -> u32 {
             argv.push_back(argument.c_str());
         return cora::driver::Driver{}.run(static_cast<int>(argv.size()),
                                           argv.data(), out, err);
+    }
+
+    [[nodiscard]] int runFmt(const std::vector<std::string> &arguments,
+                             std::ostream &out, std::ostream &err)
+    {
+        std::vector<const char *> argv{"cora-fmt"};
+        for (const std::string &argument : arguments)
+            argv.push_back(argument.c_str());
+        return cora::tooling::fmt::run(static_cast<int>(argv.size()),
+                                       argv.data(), out, err);
+    }
+
+    [[nodiscard]] int runVet(const std::vector<std::string> &arguments,
+                             std::ostream &out, std::ostream &err)
+    {
+        std::vector<const char *> argv{"cora-vet"};
+        for (const std::string &argument : arguments)
+            argv.push_back(argument.c_str());
+        return cora::tooling::vet::run(static_cast<int>(argv.size()),
+                                       argv.data(), out, err);
     }
 } // namespace
 
@@ -189,15 +211,15 @@ TEST_CASE("fmt and vet render syntax diagnostics with source locations",
 
     std::ostringstream fmt_out;
     std::ostringstream fmt_err;
-    REQUIRE(runDriver({"fmt", source.string()}, fmt_out, fmt_err) != 0);
+    REQUIRE(runFmt({source.string()}, fmt_out, fmt_err) != 0);
     REQUIRE(fmt_err.str().find("main.cora:") != std::string::npos);
     REQUIRE(fmt_err.str().find("expected") != std::string::npos);
     REQUIRE(fmt_err.str().find('^') != std::string::npos);
 
     std::ostringstream vet_out;
     std::ostringstream vet_err;
-    REQUIRE(runDriver({"vet", "--no-cache", "--no-manifest", source.string()},
-                      vet_out, vet_err) != 0);
+    REQUIRE(runVet({"--no-cache", "--no-manifest", source.string()},
+                   vet_out, vet_err) != 0);
 }
 
 TEST_CASE("driver can disable its compiler cache", "[driver][cache]")
@@ -432,11 +454,14 @@ TEST_CASE("formatter and vet commands read their dedicated config files",
 
     std::ostringstream out;
     std::ostringstream err;
-    REQUIRE(runDriver({"fmt", "--check", source.string()}, out, err) == 1);
+    REQUIRE(runFmt({"--check", source.string()}, out, err) == 1);
     REQUIRE(err.str().find("needs formatting") != std::string::npos);
+    REQUIRE(err.str().find("main.cora:1:1") != std::string::npos);
+    REQUIRE(err.str().find("replace with formatted source") !=
+            std::string::npos);
     err.str({});
     err.clear();
-    REQUIRE(runDriver({"fmt", source.string()}, out, err) == 0);
+    REQUIRE(runFmt({source.string()}, out, err) == 0);
     std::ifstream formatted_file(source, std::ios::binary);
     std::ostringstream formatted;
     formatted << formatted_file.rdbuf();
@@ -445,11 +470,11 @@ TEST_CASE("formatter and vet commands read their dedicated config files",
     writeFile(project.root / "coravet.toml", "verbose = true\n");
     err.str({});
     err.clear();
-    REQUIRE(runDriver({"vet", source.string()}, out, err) == 0);
+    REQUIRE(runVet({source.string()}, out, err) == 0);
     REQUIRE(fs::is_directory(project.root / ".cora-cache" / "vet"));
     out.str({});
     out.clear();
-    REQUIRE(runDriver({"vet", source.string()}, out, err) == 0);
+    REQUIRE(runVet({source.string()}, out, err) == 0);
 
     std::error_code remove_error;
     fs::remove(project.root / "corafmt.toml", remove_error);
@@ -459,7 +484,7 @@ TEST_CASE("formatter and vet commands read their dedicated config files",
     writeFile(source, "pub func main() -> u32 {\nreturn 0;\n}\n");
     err.str({});
     err.clear();
-    REQUIRE(runDriver({"fmt", source.string()}, out, err) == 0);
+    REQUIRE(runFmt({source.string()}, out, err) == 0);
     std::ifstream project_formatted_file(source, std::ios::binary);
     std::ostringstream project_formatted;
     project_formatted << project_formatted_file.rdbuf();
@@ -485,15 +510,33 @@ TEST_CASE("standalone tools resolve imports and format root-level main.cora",
 
     std::ostringstream out;
     std::ostringstream err;
-    REQUIRE(runDriver({"vet", "--no-manifest", "--no-cache",
-                       (root / "main.cora").string()},
-                      out, err) == 0);
+    REQUIRE(runVet({"--no-manifest", "--no-cache",
+                    (root / "main.cora").string()},
+                   out, err) == 0);
     REQUIRE(err.str().empty());
 
     out.str({});
     out.clear();
-    REQUIRE(runDriver({"fmt", "--stdout", (root / "main.cora").string()},
-                      out, err) == 0);
+    REQUIRE(runFmt({"--stdout", (root / "main.cora").string()}, out, err) ==
+            0);
     REQUIRE(out.str().find("pub func main() -> u32 {") != std::string::npos);
     REQUIRE(out.str().find("    println(") != std::string::npos);
+}
+
+TEST_CASE("cora dispatches fmt and vet to sibling standalone tools",
+          "[driver][tools][dispatch]")
+{
+    TemporaryProject project;
+    const fs::path source = project.root / "src" / "main.cora";
+    writeFile(source, "pub func main() -> u32 {\nreturn 0;\n}\n");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    REQUIRE(runDriver({"fmt", source.string()}, out, err) == 0);
+
+    std::ifstream formatted_file(source, std::ios::binary);
+    std::ostringstream formatted;
+    formatted << formatted_file.rdbuf();
+    REQUIRE(formatted.str().find("    return 0;") != std::string::npos);
+    REQUIRE(runDriver({"vet", "--no-cache", source.string()}, out, err) == 0);
 }

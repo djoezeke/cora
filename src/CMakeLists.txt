@@ -98,6 +98,8 @@ else()
 endif()
 
 set(CORA_LIBRARY_SOURCES
+    fmt/Fmt.cpp
+    vet/Vet.cpp
     Cora/AIR/AIR.cpp
     Cora/AIR/CFG.cpp
     Cora/CIR/CIR.cpp

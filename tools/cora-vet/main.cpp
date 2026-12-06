@@ -1,8 +1,8 @@
-#include <Cora/Driver/Driver.h>
+#include <cora/vet/Vet.h>
 
 #include <iostream>
 
 int main(int argc, char **argv)
 {
-    return cora::driver::Driver{}.run(argc, argv, std::cout, std::cerr);
+    return cora::tooling::vet::run(argc, argv, std::cout, std::cerr);
 }

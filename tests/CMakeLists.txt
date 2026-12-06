@@ -220,6 +220,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 add_test(NAME CoraDriverTests COMMAND CoraDriverTests)
+add_dependencies(CoraDriverTests cora cora-fmt cora-vet)
 
 add_executable(CoraCacheTests
     Cora/Cache/ContentAddressedStorage.test.cpp

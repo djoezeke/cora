@@ -57,8 +57,12 @@ The compiler loads the module and checks each selected name before lowering.
 `cora fmt` formats source files in place; use `--check` to check without
 writing, or `--stdout` to print formatted contents. `cora vet` parses and
 analyzes source modules through CIR and borrow checking without running code
-generation. The same tools are available as `cora-fmt` and `cora-vet`.
+generation. The driver invokes the sibling standalone `cora-fmt` and
+`cora-vet` executables for these subcommands. The tools can also be run
+directly as `cora-fmt` and `cora-vet`.
 The simple formatter normalizes indentation and trailing whitespace.
+`cora fmt --check` reports a source diagnostic with a replacement suggestion
+for files that need formatting.
 Formatter settings can be placed in `[tool.fmt]` in `cora.toml`, or directly
 in `corafmt.toml`; supported keys are `indent_width` (1-16) and `use_tabs`.
 Vet settings can be placed in `[tool.vet]` or `coravet.toml`; `verbose` prints

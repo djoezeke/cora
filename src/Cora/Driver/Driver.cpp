@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mytoml/mytoml.hpp>
 #include <optional>
@@ -354,7 +355,9 @@ namespace cora::driver
                     diagnostics.diag(error.id, error.span);
                 if (builder.active())
                 {
-                    builder.message(error.message);
+                    builder.message(error.message)
+                        .help("Correct the syntax at the highlighted location "
+                              "and add or change the expected token.");
                 }
             }
         }
@@ -1091,7 +1094,31 @@ namespace cora::driver
                         }
                     }
                     else
-                        err << path.string() << ": needs formatting\n";
+                    {
+                        diag::DiagnosticOptions check_options;
+                        check_options.show_summary = false;
+                        diag::DiagnosticEngine check_diagnostics(check_options);
+                        addDiagnosticOutput(check_diagnostics, source_manager,
+                                           err);
+                        const std::uint32_t source_end =
+                            source.size() <=
+                                    std::numeric_limits<std::uint32_t>::max()
+                                ? static_cast<std::uint32_t>(source.size())
+                                : std::numeric_limits<std::uint32_t>::max();
+                        const core::SourceSpan source_span{
+                            file_id, 0, source_end};
+                        auto diagnostic = check_diagnostics.warning(
+                            "source needs formatting");
+                        diagnostic.primary(source_span, "formatting differs")
+                            .note("Run `cora fmt " + path.string() +
+                                  "` to apply formatting.");
+                        if (source.size() <=
+                            std::numeric_limits<std::uint32_t>::max())
+                            diagnostic.suggest(source_span, formatted,
+                                               "replace with formatted source");
+                        diagnostic.emit();
+                        check_diagnostics.finish();
+                    }
                 }
                 return check && changed ? 1 : 0;
             }
@@ -1263,6 +1290,13 @@ namespace cora::driver
                         analysis_diagnostics.error(borrow.message);
                     if (borrow.span.is_valid())
                         builder.primary(borrow.span);
+                    if (borrow.message == "binding is declared more than once")
+                        builder.help(
+                            "Rename the declaration or remove the duplicate binding.");
+                    else if (borrow.message ==
+                             "borrowed value has no valid owner")
+                        builder.help(
+                            "Use a value with a valid owner before borrowing it.");
                 }
                 analysis_diagnostics.finish();
                 return 1;
@@ -1286,9 +1320,11 @@ namespace cora::driver
                     }
                 }
                 if (cache_error)
-                    analysis_diagnostics.warning(
-                        "unable to write analysis cache: " +
-                        cache_error.message());
+                    analysis_diagnostics
+                        .warning("unable to write analysis cache: " +
+                                 cache_error.message())
+                        .help("Check that the cache directory is writable, "
+                              "or use --no-cache.");
             }
             analysis_diagnostics.finish();
             if (config_bool(settings, "verbose", false))
@@ -1296,6 +1332,18 @@ namespace cora::driver
             return 0;
         }
     } // namespace
+
+    int Driver::run_tool(std::string_view tool, int argc,
+                         const char *const *argv, std::ostream &out,
+                         std::ostream &err) const
+    {
+        if (tool != "fmt" && tool != "vet")
+        {
+            err << "cora: unsupported tool '" << tool << "'\n";
+            return 2;
+        }
+        return run_tool_command(tool, argc, argv, out, err);
+    }
 
     int Driver::run(int argc, const char *const *argv, std::ostream &out,
                     std::ostream &err) const
@@ -1312,9 +1360,8 @@ namespace cora::driver
             tool_arguments.push_back(tool == "fmt" ? "cora fmt" : "cora vet");
             for (int index = 1; index < argc; ++index)
                 tool_arguments.push_back(argv[index]);
-            return run_tool_command(tool,
-                                    static_cast<int>(tool_arguments.size()),
-                                    tool_arguments.data(), out, err);
+            return run_tool(tool, static_cast<int>(tool_arguments.size()),
+                            tool_arguments.data(), out, err);
         }
 
         if (argc > 1 && std::string_view(argv[1]) == "vet")
@@ -1324,14 +1371,7 @@ namespace cora::driver
 
         if (argc > 1 && std::string_view(argv[1]) == "fmt")
         {
-            std::vector<const char *> tool_arguments;
-            tool_arguments.reserve(static_cast<std::size_t>(argc - 1));
-            tool_arguments.push_back("cora fmt");
-            for (int index = 2; index < argc; ++index)
-                tool_arguments.push_back(argv[index]);
-            return run_tool_command("fmt",
-                                    static_cast<int>(tool_arguments.size()),
-                                    tool_arguments.data(), out, err);
+            return delegate_tool("cora-fmt", argc, argv, 2, executable, err);
         }
 
         if (argc > 1 && argv[1][0] != '-' && is_command_token(argv[1]))

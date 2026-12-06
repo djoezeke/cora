@@ -16,6 +16,10 @@ install(TARGETS Cora cora cora-fmt cora-vet
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/Cora"
     DESTINATION include
 )
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/cora/fmt"
+        "${PROJECT_SOURCE_DIR}/include/cora/vet"
+    DESTINATION include/cora
+)
 
 if (UNIX AND NOT APPLE)
     set_target_properties(Cora cora cora-fmt cora-vet PROPERTIES
