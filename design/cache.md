@@ -267,9 +267,9 @@ Proposed namespaces:
 
 ```cpp
 enum class CacheNamespace {
-    Configure, BuildScript, Source, Tokens, AST, CIR, Interface, Comptime,
-    Mono, AIR, Safety, AIROpt, MIR, Codegen, Link, Publish, CHeader, CImport,
-    Diagnostics, Object, Package, Manifest, Temporary
+    Configure, BuildScript, Source, Tokens, AST, TestIndex, CIR, Interface,
+    Comptime, Mono, AIR, Safety, AIROpt, MIR, Codegen, Link, Publish, CHeader,
+    CImport, Diagnostics, Object, Package, Manifest, TestResult, Temporary
 };
 ```
 
@@ -277,9 +277,13 @@ enum class CacheNamespace {
 caches the deterministic result of evaluating `build.cora` and the outputs of
 declared custom steps, keyed separately by their declared inputs and tool
 identity. `Package` caches registry metadata, package archives, and unpacked
-dependency sources. Test and benchmark compilation uses the ordinary stage
-namespaces; test and benchmark execution results are not cache entries by
-default.
+dependency sources. `TestIndex` caches the AST discovery result; changes to a
+filter, tag selection, or shard do not invalidate it. Production CIR caches the
+target-independent test entries and wrapper bodies. The harness CIR is a
+separate target-specific entry keyed by the target layout and the complete
+sorted test set. Test and benchmark compilation uses the ordinary stage
+namespaces. Execution results are not cache entries by default; `TestResult` is
+used only for an explicitly hermetic target with `--cache-test-results`.
 
 Policies:
 

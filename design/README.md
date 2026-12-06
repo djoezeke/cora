@@ -30,16 +30,18 @@ could be mistaken for current code.
 1. [`pipeline.md`](pipeline.md) -- the canonical stage graph, boundaries, cache
    keys, and execution model.
 2. [`toolchain.md`](toolchain.md) -- manifest, driver, session, build graph, CLI,
-   build scripts, testing, benchmarking, package management, and watch mode.
+   build scripts, package management, and watch mode.
 3. [`packages.md`](packages.md) -- package/workspace manifests, dependency
    resolution, lockfiles, source providers, and build orchestration.
 4. [`structure.md`](structure.md) -- repository and project layout, builtins,
    `.cora-cache`/`.cora-build` ownership, and generated-file rules.
-5. The stage documents below, in pipeline order.
-6. [`events.md`](events.md), [`cache.md`](cache.md),
+5. [`testing.md`](testing.md) -- built-in test discovery, the target-independent
+   test ABI in CIR, the harness, filtering/tags, benchmarks, and fuzzing.
+6. The stage documents below, in pipeline order.
+7. [`events.md`](events.md), [`cache.md`](cache.md),
    [`incremental.md`](incremental.md), [`targets.md`](targets.md), and
    [`diagnostics.md`](diagnostics.md) -- the services every stage uses.
-7. [`structs.md`](structs.md), [`processes.md`](processes.md), and
+8. [`structs.md`](structs.md), [`processes.md`](processes.md), and
    [`files.md`](files.md) -- the exhaustive catalogs.
 
 ## Stage map
@@ -79,8 +81,9 @@ Tool workflows built on the same session and cache:
 | --- | --- | --- |
 | Builtins | Prelude, core/std library, runtime, C ABI shims | [`structure.md`](structure.md#builtins) |
 | Build scripts | Deterministic `build.cora` plan extensions | [`toolchain.md`](toolchain.md#build-scripts-buildcora) |
-| Testing | Built-in test discovery, harness, profiles, runners | [`toolchain.md`](toolchain.md#testing) |
-| Benchmarking | Built-in benchmark harness, profiles, baselines | [`toolchain.md`](toolchain.md#benchmarking) |
+| Testing | Go-style AST discovery, CIR test ABI, harness, filters, tags | [`testing.md`](testing.md) |
+| Benchmarking | Built-in benchmark harness, calibration, profiles, baselines | [`testing.md`](testing.md#benchmarks) |
+| Fuzzing | Seed regression, typed inputs, coverage-guided corpus | [`testing.md`](testing.md#fuzzing) |
 | Package manager | Resolve, fetch, verify, lock, vendor, publish | [`toolchain.md`](toolchain.md#package-manager) |
 | Package resolution details | Sources, feature resolver, lockfile, workspace, `build.cora` | [`packages.md`](packages.md) |
 | Repository layout | Source, builtin, test, benchmark, cache, build roots | [`structure.md`](structure.md) |

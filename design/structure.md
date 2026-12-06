@@ -137,10 +137,13 @@ garden/
 │   ├── lib.cora                    # library entry point
 │   └── garden/
 │       ├── lib.cora
-│       └── veg.cora
-├── tests/
-│   ├── integration.cora
+│       ├── veg.cora
+│       └── veg_test.cora           # unit tests beside the code
+├── test/
+│   ├── integration.cora            # integration tests; `tests/` is an alias
 │   └── fixtures/
+├── testdata/
+│   └── fuzz/                       # committed fuzz seeds and reproducers
 ├── benches/
 │   └── startup.cora
 ├── examples/
@@ -161,7 +164,7 @@ workspace/
 │   ├── core/
 │   │   ├── cora.toml
 │   │   ├── src/lib.cora
-│   │   ├── tests/
+│   │   ├── test/
 │   │   └── benches/
 │   └── app/
 │       ├── cora.toml
@@ -182,7 +185,9 @@ member manifest does not carry its own lockfile.
 | `cora.lock` | Reproducible resolution: package versions, source digests, features, registry checksums, toolchain version. | Yes |
 | `build.cora` | Optional deterministic build script for generated files, custom steps, and packaging. | Yes |
 | `src/` | Cora library and binary sources only. | Yes |
-| `tests/` | Integration tests and fixtures. In-source unit tests stay next to the code they test. | Yes |
+| `test/` | Integration tests and fixtures; the conventional test root used by the reference project. | Yes |
+| `tests/` | Compatibility alias for `test/`. | Yes |
+| `testdata/` | Declared test fixtures and the committed fuzz corpus. | Yes |
 | `benches/` | Benchmark targets and benchmark-only fixtures. | Yes |
 | `examples/` | Small programs that are compiled in CI but are not test targets. | Yes |
 | `vendor/` | Optional pinned dependency sources for offline or audited builds. | Optional |
@@ -259,7 +264,8 @@ working state for the current workspace:
 ├── package/                             # reproducible package archives
 ├── reports/
 │   ├── test/                            # test results and logs
-│   └── bench/                           # benchmark results and baselines
+│   ├── bench/                           # benchmark results and baselines
+│   └── fuzz/                            # fuzz campaign summaries and crashes
 ├── logs/                                # build and tool logs
 ├── journal/                             # crash-recovery journal
 ├── tmp/                                 # same-filesystem temporary files
@@ -355,7 +361,7 @@ pub func build(b: *Build) void {
 
     const tests := b.add_test(.{
         .name = "garden-tests",
-        .root = "tests/integration.cora",
+        .root = "test/integration.cora",
         .depends_on = generated,
     });
 
@@ -409,8 +415,9 @@ ordinary packages:
 | `builtin/libc/` | Target C ABI declarations and libc shims used by C interop. | Crates that import C headers. |
 | `builtin/rt/` | Startup objects, panic handlers, allocator hooks, compiler-rt equivalents. | Linked images. |
 | `builtin/build/` | `cora::build` host API and runner bindings. | `build.cora` only. |
-| `builtin/test/` | Built-in test harness. | Test targets. |
-| `builtin/bench/` | Built-in benchmark harness. | Benchmark targets. |
+| `builtin/test/` | Built-in test ABI, table, harness, and native runner support. | Test targets. |
+| `builtin/bench/` | Built-in benchmark calibration and report support. | Benchmark targets. |
+| `builtin/fuzz/` | Built-in fuzz corpus, mutation, and coverage runtime. | Fuzz targets. |
 
 Builtin modules are versioned with the compiler, not with `cora.lock`. The
 resolver searches the target sysroot before workspace, path, git, or registry
@@ -420,27 +427,36 @@ entry through the compiler/toolchain version and builtin digest.
 
 ## Testing
 
-Tests are first-class targets:
+Tests are first-class targets and are discovered from the AST at build time:
 
-- Unit tests live beside the code they test and are collected when the crate is
-  compiled with `cfg(test)`.
-- Integration tests live in `tests/`. Each file is a test target unless the
+- Integration tests live in `test/` (the conventional root used by the reference
+  project) or the compatibility alias `tests/`. Each file is a target unless the
   manifest groups files explicitly.
-- Fixtures live in `tests/fixtures/` and are declared inputs, not ambient files.
+- Unit tests live in `*_test.cora` files beside the code they test and are
+  collected when the crate is compiled with `cfg(test)`.
+- A function named `test`, `test_*`, `bench`, `bench_*`, `test_bench`,
+  `test_bench_*`, `fuzz`, `fuzz_*`, `test_fuzz`, or `test_fuzz_*` is a
+  test-like entry. No registration macro is required.
+- Fixtures live in `test/fixtures/` (or the `tests/fixtures/` alias) or
+  `testdata/` and are declared inputs, not ambient files.
 - A test target uses the builtin harness by default. `harness = "none"` is
   available for `no_std`, kernel, and custom-runner tests.
 - `cora test` builds with the `test` profile, runs targets in deterministic
   order, and writes results to `.cora-build/reports/test/`.
+- The compiler lowers every entry to a target-independent CIR wrapper with the
+  fixed C ABI `uint32_t cora_test_<id>(void)`; the backend never applies its own
+  test naming or parameter convention.
 
 ```toml
 [[test]]
 name = "integration"
-path = "tests/integration.cora"
+path = "test/integration.cora"
 harness = "builtin"
+tags = ["integration", "fast"]
 
 [[test]]
 name = "freestanding"
-path = "tests/freestanding.cora"
+path = "test/freestanding.cora"
 harness = "none"
 runner = "qemu-system-arm"
 ```
@@ -452,19 +468,38 @@ test target marked `hermetic = true` may opt into result caching when
 
 ## Benchmarking
 
-Benchmarks are separate targets and a separate profile:
+Benchmarks are part of the same discovery model and a separate profile:
 
-- Benchmark sources live in `benches/`.
+- Benchmark functions are named `bench`, `bench_*`, `test_bench`, or
+  `test_bench_*` and may live beside tests in `test/` or `*_test.cora`;
+  standalone benchmark sources live in `benches/`.
 - `[profile.bench]` inherits release optimization and enables the debug info
   needed for stable attribution.
-- The builtin benchmark harness supports warmup, sample count, iteration count,
-  and a deterministic seed.
+- The builtin benchmark harness calibrates `B.N`, supports warmup, sample count,
+  iteration count, allocation reporting, custom metrics, and a deterministic
+  seed.
 - Results include wall time, CPU time, allocations where the allocator is
   instrumented, and a stable environment record. Results are written to
   `.cora-build/reports/bench/`.
-- `cora bench` never runs as part of `cora test`. CI runs it in a dedicated job.
+- `cora test --bench` and `cora bench` never run as part of an ordinary
+  `cora test`. CI runs benchmarks in a dedicated job.
 - Baselines are explicit files; a regression fails only with
   `--fail-on-regression` and a stated tolerance.
+
+## Fuzzing
+
+Fuzz targets are named `fuzz`, `fuzz_*`, `test_fuzz`, or `test_fuzz_*` and use
+`*test::F`:
+
+- A normal `cora test` runs registered seeds as regression subtests.
+- `cora test --fuzz PATTERN` runs the coverage-guided mutator with a deterministic
+  seed. An explicit campaign uses `[profile.fuzz]` unless overridden; seeds run
+  under `[profile.test]`.
+- Inputs and crashes live under `testdata/fuzz/<target>/`; crashes are
+  content-addressed and minimized.
+- Coverage uses the backend-neutral `cora_fuzz_cov_hit` ABI; unsupported
+  backends fall back to mutation-only or fail explicitly with
+  `--require-coverage`.
 
 ## Package manager
 

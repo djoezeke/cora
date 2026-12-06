@@ -22,6 +22,7 @@ artifacts.
 | `Stage services` | Lex, parse, lower, analyze, emit, link | Decide what to compile |
 | `TestRunner` | Build test targets with the normal pipeline, execute them, report results | Use a separate compiler or cache |
 | `BenchmarkRunner` | Build benchmark targets with the normal pipeline, measure and report | Run during an ordinary test or build |
+| `FuzzRunner` | Run seed regression and explicit coverage-guided campaigns | Run mutation during an ordinary test or build |
 | `PackageManager` | Resolve, fetch, verify, lock, vendor, and publish packages | Compile code or write build outputs |
 
 The driver is a thin adapter. It is valid to embed a `Session` in an IDE, a test
@@ -80,6 +81,12 @@ inherits = "release"
 debug = true
 lto = "thin"
 
+[profile.fuzz]
+inherits = "test"
+opt-level = 1
+debug = true
+coverage = "fuzz"
+
 [[target]]
 triple = "x86_64-unknown-linux-gnu"
 backend = "llvm"
@@ -90,12 +97,20 @@ backend = "wasm"
 
 [[test]]
 name = "integration"
-path = "tests/integration.cora"
+path = "test/integration.cora"
 harness = "builtin"
+tags = ["integration", "fast"]
 
 [[bench]]
 name = "startup"
 path = "benches/startup.cora"
+tags = ["bench", "startup"]
+
+[[fuzz]]
+name = "parser"
+path = "test/parser.cora"
+tags = ["fuzz", "parser"]
+corpus = ["testdata/fuzz/parser"]
 
 [interop.c]
 enabled = true
@@ -115,8 +130,9 @@ verify = "full"
 
 The exact schema is versioned. Unknown keys are errors in strict mode and
 warnings otherwise, so a typo cannot silently disable a target or a cache
-policy. A project may omit `[build]`, `[[test]]`, and `[[bench]]` and use the
-conventional `build.cora`, `tests/`, and `benches/` discovery rules.
+policy. A project may omit `[build]`, `[[test]]`, `[[bench]]`, and `[[fuzz]]`
+and use the conventional `build.cora`, `test/` or `tests/`, `benches/`, and
+`*_test.cora` discovery rules.
 
 Important manifest structs:
 
@@ -132,8 +148,9 @@ Important manifest structs:
 - `TargetSpec` -- triple, backend list, features, sysroot, C include paths,
   linker, artifact kind.
 - `BuildSpec` -- build root, optional build script, generated-source policy.
-- `TestSpec` -- test target name, path, harness, runner, hermetic flag.
-- `BenchSpec` -- benchmark target name, path, harness, baseline policy.
+- `TestSpec` -- test target name, paths, harness, runner, tags, hermetic flag.
+- `BenchSpec` -- benchmark target name, paths, harness, tags, baseline policy.
+- `FuzzSpec` -- fuzz target name, paths, tags, corpus roots, seed policy.
 - `BuildMatrix` -- expanded `(package, target, profile, backend)` combinations.
 
 `cora.lock` records resolved package versions, source digests, dependency
@@ -294,11 +311,22 @@ cora build [paths] [--target TRIPLE]... [--backend NAME]... [--profile NAME]
            [--watch] [--timings]
 cora check [paths] [same build options]
 cora run [paths] [-- ARGS...]
-cora test [paths] [--filter PATTERN] [--no-run] [--list] [--nocapture]
-          [--cache-test-results] [--runner NAME]
+cora test [paths] [--filter REGEX] [--skip REGEX] [--tag EXPR]...
+          [--list] [--no-run] [--nocapture] [--exact]
+          [--test-threads N] [--timeout MS] [--format human|json|junit]
+          [--fail-if-no-tests] [--bench] [--benchtime DURATION]
+          [--count N] [--benchmem] [--warmup MS] [--baseline PATH]
+          [--save-baseline PATH] [--fail-on-regression PCT]
+          [--fuzz PATTERN] [--fuzztime DURATION] [--fuzz-workers N]
+          [--minimize] [--require-coverage]
+          [--seed N] [--corpus DIR] [--runner COMMAND]
+          [--cache-test-results] [--shard INDEX/COUNT]
           [--target TRIPLE] [--profile NAME] [--jobs N]
-cora bench [paths] [--filter PATTERN] [--baseline PATH] [--save-baseline PATH]
-           [--warmup MS] [--samples N] [--fail-on-regression PCT]
+cora bench [paths] [--filter REGEX] [--tag EXPR]... [--baseline PATH]
+           [--save-baseline PATH] [--warmup MS] [--count N]
+           [--benchtime DURATION] [--benchmem] [--seed N]
+           [--fail-on-regression PCT] [--runner COMMAND]
+           [--target TRIPLE] [--profile NAME] [--jobs N]
 cora fmt [paths] [--check]
 cora doc [paths] [--out-dir DIR]
 cora package [--list] [--verify]
@@ -414,7 +442,7 @@ dependencies in `cora.lock`; their version is the compiler version.
 | C ABI and libc shims | `builtin/libc/` | Crates using C interop |
 | Runtime and startup | `builtin/rt/` | Link units |
 | Build API | `builtin/build/` | `build.cora` only |
-| Test and benchmark harnesses | `builtin/test/`, `builtin/bench/` | Test and benchmark targets |
+| Test, benchmark, and fuzz runtimes | `builtin/test/`, `builtin/bench/`, `builtin/fuzz/` | Test, benchmark, and fuzz targets |
 
 A project cannot shadow a builtin module with a dependency of the same name.
 `--sysroot` selects an alternate toolchain sysroot for cross compilation or
@@ -484,15 +512,28 @@ script may invoke the bootstrap as a declared step.
 ## Testing
 
 Tests use the same compiler, target registry, cache, and publisher as a normal
-build:
+build. Discovery is Go style and happens at build time from the AST; see
+[`testing.md`](testing.md) for the complete ABI and runtime contract.
 
-- Unit tests live beside the code they test and are enabled by `cfg(test)`.
-- Integration tests live in `tests/`; each file is a target unless the manifest
-  groups files explicitly.
-- Fixtures live in `tests/fixtures/` and are declared inputs.
-- The builtin harness collects tests, runs them in deterministic order, and
-  isolates failures. `harness = "none"` supports `no_std`, kernel, and custom
-  runners.
+- `test/` (and the compatibility alias `tests/`) contains integration modules;
+  each file is a target unless the manifest groups files explicitly.
+- `*_test.cora` beside production sources contains unit tests. Production
+  sources used by a unit suite are compiled with `cfg(test)` true.
+- Test-like functions are named `test`, `test_*`, `bench`, `bench_*`,
+  `test_bench`, `test_bench_*`, `fuzz`, `fuzz_*`, `test_fuzz`, or
+  `test_fuzz_*`. Test, benchmark, and fuzz entries may live in the same file,
+  as in the reference `test/calc.cora`.
+- Every discovered entry lowers to a target-independent CIR wrapper with the
+  exact `extern "C"` signature `uint32_t cora_test_<id>(void)`. C, LLVM, wasm,
+  and custom backends emit that wrapper and the generated table without
+  reinterpreting source conventions.
+- Filters are Go-style slash-separated regular expressions; `--tag` selects by
+  automatic, source, and manifest tags; `--shard` provides stable CI splitting.
+- Fixtures live in `test/fixtures/` (or the `tests/fixtures/` alias) or
+  `testdata/` and are declared inputs.
+- The builtin harness runs in deterministic order and recovers from a crashing
+  test by restarting the remaining selection. `harness = "none"` supports
+  `no_std`, kernel, and custom runners.
 - Test binaries use the `test` profile by default: debug assertions and
   overflow checks on, optimization inherited from `dev`.
 - `cora test` writes results to `.cora-build/reports/test/` and exits non-zero
@@ -501,12 +542,13 @@ build:
 ```toml
 [[test]]
 name = "integration"
-path = "tests/integration.cora"
+path = "test/integration.cora"
 harness = "builtin"
+tags = ["integration", "fast"]
 
 [[test]]
 name = "freestanding"
-path = "tests/freestanding.cora"
+path = "test/freestanding.cora"
 harness = "none"
 runner = "qemu-system-arm"
 ```
@@ -515,29 +557,52 @@ Compiling and linking test binaries is cached normally. Executing tests is not
 cached by default because tests can have side effects. A target marked
 `hermetic = true` may opt into result caching with `--cache-test-results`.
 
-`cora test --no-run` builds without executing; `cora test --list` lists test
-cases; `cora test --filter` selects by substring or exact name. Tests are
-target-aware: cross-target tests require a configured runner or emulator, and a
-missing runner is a diagnostic, never a silent host execution.
+`cora test --no-run` builds without executing; `cora test --list` lists entries
+from `TestIndex` without code generation, parsing changed files when needed to
+refresh the index. `cora test --filter`, `--skip`, `--tag`, and `--exact` select
+names and tags. Tests are target-aware: cross-target tests require a configured
+runner or emulator, and a missing runner is a diagnostic, never a silent host
+execution.
 
 ## Benchmarking
 
-Benchmarks are separate targets and a separate profile:
+Benchmarks are part of the same discovery and ABI model:
 
-- Sources live in `benches/`; `[[bench]]` entries override convention.
+- Benchmark functions are named `bench`, `bench_*`, `test_bench`, or
+  `test_bench_*` and may live in test modules beside ordinary tests. Standalone
+  sources live in `benches/`; `[[bench]]` entries override convention.
 - `[profile.bench]` inherits release optimization and enables debug info.
-- The builtin harness supports warmup, sample count, iteration count, and a
-  deterministic seed. Allocation metrics are available when the allocator is
-  instrumented.
-- Results include wall time, CPU time, and a stable environment record, and are
-  written to `.cora-build/reports/bench/`.
-- `cora bench` never runs during `cora test` or an ordinary build. CI runs it in
-  a dedicated job.
+- The builtin harness calibrates `B.N`, supports warmup, sample count,
+  iteration count, allocation reporting, custom metrics, and a deterministic
+  seed.
+- Results include wall time, CPU time, allocations where instrumented, and a
+  stable environment record, and are written to `.cora-build/reports/bench/`.
+- `cora test --bench` and `cora bench` never run during an ordinary `cora test`
+  or build. CI runs them in a dedicated job.
 - A baseline is an explicit file; regression failure requires
   `--fail-on-regression` and a stated tolerance.
 
 Benchmark execution results are not cache entries. The benchmark binary itself
 is compiled and cached like any other artifact.
+
+## Fuzzing
+
+Fuzz targets are named `fuzz`, `fuzz_*`, `test_fuzz`, or `test_fuzz_*` and use
+`*test::F`.
+
+- A normal `cora test` executes every registered seed as a regression subtest;
+  it does not mutate inputs.
+- `cora test --fuzz PATTERN` runs the coverage-guided mutator for the selected
+  targets. The default duration is 10 seconds and `--seed` makes mutation
+  deterministic. An explicit campaign builds with `[profile.fuzz]` unless
+  `--profile` overrides it; normal seed regression uses `[profile.test]`.
+- Coverage uses the backend-neutral `cora_fuzz_cov_hit(uint32_t)` callback.
+  Backends without coverage support may run mutation-only fuzzing; requesting
+  `--require-coverage` turns the missing capability into an error.
+- Interesting inputs are stored under `testdata/fuzz/<target>/`; crashes become
+  content-addressed reproducers and are minimized before reporting.
+- Fuzz workers run in separate processes so a trap or timeout does not stop the
+  campaign.
 
 ## Package manager
 
@@ -665,10 +730,18 @@ rescan, not a best-effort incremental guess.
 | `src/cora/Driver/BuildPlanner.cpp` | Matrix expansion and plan | Proposed |
 | `src/cora/Driver/BuildScript.cpp` | Deterministic build-script runner | Proposed |
 | `src/cora/Driver/Watch.cpp` | File watcher and batch events | Proposed |
+| `include/cora/Test/TestDiscovery.h` | AST test collection and `TestIndex` | Proposed |
+| `include/cora/Test/TestManifest.h` | CIR test entries, tags, and canonical ids | Proposed |
+| `include/cora/Test/TestHarness.h` | Generated table/harness contract | Proposed |
 | `include/cora/Test/TestRunner.h` | Built-in test harness/runner | Proposed |
+| `src/cora/Test/TestDiscovery.cpp` | File classification and AST collection | Proposed |
+| `src/cora/Test/TestLowering.cpp` | CIR wrappers and test entries | Proposed |
+| `src/cora/Test/TestHarness.cpp` | Sorted table and harness CIR generation | Proposed |
 | `src/cora/Test/TestRunner.cpp` | Test discovery and execution | Proposed |
 | `include/cora/Bench/BenchmarkRunner.h` | Built-in benchmark harness | Proposed |
-| `src/cora/Bench/BenchmarkRunner.cpp` | Benchmark execution and reports | Proposed |
+| `src/cora/Bench/BenchmarkRunner.cpp` | Calibration and benchmark reports | Proposed |
+| `include/cora/Fuzz/FuzzRunner.h` | Seed corpus and coverage-guided fuzzing | Proposed |
+| `src/cora/Fuzz/FuzzRunner.cpp` | Fuzz campaign, corpus, and minimization | Proposed |
 | `include/cora/Package/PackageManager.h` | Resolve/fetch/lock/vendor | Proposed |
 | `include/cora/Package/Registry.h` | Registry index/client | Proposed |
 | `src/cora/Package/PackageManager.cpp` | Package manager implementation | Proposed |

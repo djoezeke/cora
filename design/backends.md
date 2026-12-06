@@ -78,6 +78,18 @@ Rules:
   validate `--emit` and artifact kinds.
 - A backend may not read source files, the environment, or the clock. Everything
   it needs is in `BackendInput` or explicitly passed in `BackendContext`.
+- Test wrappers are ordinary exported C-ABI functions named by CIR. A backend
+  must emit `cora_test_<id>` with the exact `uint32_t (*)(void)` signature and
+  must not rename, inline away, or add hidden parameters. See
+  [`testing.md`](testing.md).
+- CIR data objects are emitted with target pointer width and endianness. A
+  backend must not synthesize, reorder, or edit the `cora_test_table`
+  descriptors; it only resolves their relocations.
+- A backend that advertises `fuzz_coverage` lowers CIR block instrumentation to
+  `cora_fuzz_cov_hit(guard_id)` with the stable guard id defined by CIR
+  (module, function, and block index). A backend without that capability may
+  still emit test and benchmark wrappers and run fuzz seed regression;
+  `--require-coverage` rejects it for a campaign.
 - A backend may not write directly to the final output path. It returns bytes;
   the publishing service verifies and atomically writes them.
 - A backend failure is a unit failure. It does not crash the whole build unless

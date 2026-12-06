@@ -3,8 +3,8 @@
 > Status: **Partial**. `cora::cir::CIR`, `Body`, `Inst`, `InstList`,
 > `TypeRefInfo`, `Param`, `Field`, `GenCir`, `Reader`, and `Writer` exist,
 > along with AST-to-CIR lowering and binary CIR caching managed by the driver.
-> The typed interface manifest, verifier, and full instruction set are target
-> design.
+> The typed interface manifest, verifier, full instruction set, test
+> entry/wrapper tables, and data-object emission are target design.
 
 CIR is the first of Cora's two principal IRs. It is a stable, serializable,
 declaration-oriented representation of source syntax and declarations. It is
@@ -19,8 +19,9 @@ compilation, interfaces, and declaration-level incremental reuse.
 - It is the public interface artifact for a module or crate.
 - It supports declaration-level reuse: a changed function body does not force
   every declaration in the file to be lowered again.
-- It is target-independent except for conditional compilation, so multiple
-  targets can share the same CIR when their `cfg` expansion matches.
+- It is target-independent except for conditional compilation and explicitly
+  target-specific harness data, so multiple targets can share the same CIR when
+  their `cfg` expansion matches.
 
 CIR is intentionally not SSA. It preserves structured control flow, local
 declarations, and source spans so diagnostics and later lowering remain precise.
@@ -29,9 +30,33 @@ The typed SSA form is AIR.
 ## Structure
 
 ```cpp
+enum class RelocKind : std::uint8_t {
+    String,
+    Function,
+    Global,
+};
+
+struct DataReloc {
+    std::uint32_t offset = 0;      // byte offset in the data object
+    RelocKind kind = RelocKind::String;
+    std::uint32_t index = 0;       // string, body, or data-object index
+    std::int64_t addend = 0;
+};
+
+struct DataObject {
+    std::uint32_t symbol = 0;      // string index
+    std::uint32_t section = 0;     // string index: "rodata" or "data"
+    std::uint32_t alignment = 1;
+    bool writable = false;
+    std::vector<std::uint8_t> bytes;
+    std::vector<DataReloc> relocations;
+};
+
 // Present, simplified.
 struct CIR {
     std::vector<Body> bodies;
+    std::vector<DataObject> data;      // target-independent global data
+    std::vector<TestEntry> tests;      // target-independent test metadata
     std::vector<std::string> strings;
     std::vector<TypeRefInfo> types;
     std::vector<std::string> errors;
@@ -60,7 +85,13 @@ struct Body {
 
 A `Body` is one top-level declaration: a function body, a struct field list, a
 type alias, an import unit, or a grouped declaration. Bodies are independent
-cache units. Their order is stable and follows source order.
+cache units. Their order is stable and follows source order. A `DataObject` is a
+global data blob with symbol, section, alignment, and relocations. It carries no
+Cora types, so a backend can emit it without reinterpreting source syntax; only
+relocations are resolved to the target's pointer width and endianness.
+CIR data objects that are shared across targets must be target-independent. A
+harness CIR is target-specific by design: its `cora_test_table` object contains
+pointer-sized fields and is keyed by the target data layout.
 
 ## Instruction model
 
@@ -122,6 +153,34 @@ Sema interns these into `sema::Type::Id` values and produces the typed unit.
 CIR keeps the syntax because it is the cacheable interface between parsing and
 analysis, and because different targets may resolve `usize`, `c_long`, or
 layout differently.
+
+## Test entries and wrappers
+
+Test discovery consumes the AST and publishes a `TestIndex`, but the linked ABI
+lives in CIR. S04 validates each discovered function and appends:
+
+- a `TestEntry` naming the owner body, kind, tags, source span, flags, timeout,
+  canonical identity, and stable `TestId`;
+- a generated wrapper `Body` exported with the target C ABI and the exact
+  signature `uint32_t cora_test_<id>(void)`.
+
+`TestHarnessGen` materializes the table in a target-specific harness CIR as a
+read-only `DataObject` named `cora_test_table`, with relocations to the descriptor
+array, string literals, and wrapper functions. The descriptor layout is defined in
+[`testing.md`](testing.md) and is identical for every backend on a given target;
+a backend must not rebuild or reorder it.
+
+`Body` records whether it is a test wrapper and how it is exported. The wrapper
+calls the owner through the ordinary `Call` instruction and gets its `T`, `B`,
+or `F` context from the runtime frame. Backends do not discover tests, invent
+symbol names, add parameters, or choose a different result type; they emit the
+body and table they were given. See [`testing.md`](testing.md) for the complete
+ABI, wrapper algorithm, and filtering/tag model.
+
+Test metadata participates in declaration keys and CIR serialization. A change
+to a test signature, name, tag, or body invalidates its wrapper and the table;
+a filter, tag selection, or shard is an execution-plan input and does not change
+the CIR cache key.
 
 ## Public interface
 
@@ -208,6 +267,16 @@ Before a CIR artifact can be cached or consumed:
 - every source span has a valid file id and `start <= end`;
 - the declaration-key count matches the body count;
 - body indices match their vector position;
+- every test entry has an in-range owner and wrapper body, a unique 128-bit id
+  and wrapper symbol, and a wrapper with the exact `() -> u32` C ABI;
+- every data object symbol is unique and does not collide with a body symbol;
+  alignment is a power of two, and every relocation offset and target index is
+  valid;
+- in a harness CIR, the test table data object has the reserved symbol, schema
+  version, sorted descriptor order, and in-range string/tag/function
+  relocations;
+- in a harness CIR, test table descriptor counts, string/tag indices, and tag
+  order are valid;
 - flags are in the allowed mask for the tag;
 - a function body has a terminator on every reachable path where required;
 - no instruction references a body that is not present.
@@ -223,7 +292,7 @@ extra-data, import, and declaration-key tables:
 
 ```text
 header: magic "CORACIR1", schema version, cache key
-payload: imports, strings, types, bodies, instruction columns, extra data,
+payload: imports, strings, types, bodies, data, tests, instruction columns, extra data,
          declaration keys, source digest, revision and source counts
 ```
 

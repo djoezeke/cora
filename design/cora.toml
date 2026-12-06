@@ -39,14 +39,29 @@ inherits = "release"
 debug = true
 lto = "thin"
 
+[profile.fuzz]
+inherits = "test"
+opt-level = 1
+debug = true
+coverage = "fuzz"
+
 [[test]]
 name = "integration"
-path = "tests/integration.cora"
+path = "test/integration.cora"
 harness = "builtin"
+tags = ["integration", "fast"]
+hermetic = false
 
 [[bench]]
 name = "startup"
 path = "benches/startup.cora"
+tags = ["bench", "startup"]
+
+[[fuzz]]
+name = "parser"
+path = "test/parser.cora"
+tags = ["fuzz", "parser"]
+corpus = ["testdata/fuzz/parser"]
 
 [build]
 dir = ".cora-build"

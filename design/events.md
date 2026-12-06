@@ -44,8 +44,10 @@ enum class EventKind : std::uint16_t {
     LinkPlanned, LinkStarted, LinkCompleted, LinkFailed,
     PublishStarted, PublishEntryWritten, PublishManifestWritten,
     PublishCompleted, PublishFailed,
-    TestStarted, TestCaseStarted, TestCaseFinished, TestFinished, TestFailed,
+    TestDiscovered, TestStarted, TestCaseStarted, TestCaseFinished, TestSkipped,
+    TestFinished, TestFailed,
     BenchmarkStarted, BenchmarkCaseFinished, BenchmarkFinished, BenchmarkFailed,
+    FuzzStarted, FuzzSeed, FuzzNewInterest, FuzzCrash, FuzzFinished, FuzzFailed,
     PackageResolved, PackageFetched, PackageVerified,
     PackageArchiveStarted, PackageArchiveCompleted, PackageArchiveFailed,
     PackagePublishStarted, PackagePublishCompleted, PackagePublishFailed,
@@ -77,10 +79,13 @@ Rules:
   or artifact.
 - A subscriber may not mutate compiler state outside its declared stage. Events
   are notifications, not callbacks that can rerun arbitrary work.
-- Build-script, test, benchmark, and package events use the same typed payload
-  and canonical log as compiler events. Test/benchmark execution results and
-  package fetch results are observability records, not cache entries unless the
-  relevant policy explicitly says otherwise.
+- Build-script, test, benchmark, fuzz, and package events use the same typed
+  payload and canonical log as compiler events. Test, benchmark, and fuzz
+  execution results and package fetch results are observability records, not
+  cache entries unless the relevant policy explicitly says otherwise.
+- Test, benchmark, and fuzz events carry the canonical test path and `TestId`.
+  The framed harness stream in [`testing.md`](testing.md) is the process-level
+  transport; these bus events are its scheduler-facing projection.
 
 ## Event bus
 

@@ -8,10 +8,13 @@ backyard
 ├── src
 │   ├── garden
 │   │   ├── lib.cora
-│   │   └── veg.cora
+│   │   ├── veg.cora
+│   │   └── veg_test.cora
 │   └── main.cora
-├── tests
+├── test
 │   └── garden.cora
+├── testdata
+│   └── fuzz
 ├── benches
 │   └── startup.cora
 ├── .cora-cache/
@@ -72,6 +75,9 @@ cora build
 cora pkg build
 cora run
 cora test --filter garden
+cora test --list
+cora test --bench --filter parse
+cora test --fuzz parse_url --fuzztime 30s
 cora bench --save-baseline benches/baseline.json
 cora pkg init backyard --bin
 cora pkg add garden-core --features std

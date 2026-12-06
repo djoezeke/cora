@@ -560,34 +560,43 @@ includes the program digest, arguments, declared inputs and outputs,
 environment, and target; their outputs materialize under
 `.cora-build/<target-triple>/<profile>/generated/`.
 
-## P23 -- Build and run tests
+## P23 -- Discover, build, and run tests
 
 | Field | Value |
 | --- | --- |
 | Trigger | `cora test`, IDE test request, or CI test job |
-| Input | test targets, source/tests, `test` profile, target/runner, filter |
-| Output | test binaries, test results, diagnostics, exit status |
-| Granularity | test target / test case |
-| Parallelism | test binaries built in parallel; execution concurrency is configurable |
-| Cache | compilation uses ordinary stage caches; execution results only for `hermetic` targets with `--cache-test-results` |
-| Events | `test.started`, `test.case.started`, `test.case.finished`, `test.finished`, `test.failed` |
+| Input | test roots, `*_test.cora` files, ASTs, `test` profile, target/runner, filter/tags/shard |
+| Output | `TestIndex`, test binaries with generated wrappers/table, test results, diagnostics, exit status |
+| Granularity | test target / test case / section |
+| Parallelism | AST discovery per file; test binaries built in parallel; execution concurrency configurable |
+| Cache | `test-index` by AST/config; compilation uses ordinary stage caches; execution results only for `hermetic` targets with `--cache-test-results` |
+| Events | `test.discovered`, `test.started`, `test.case.started`, `test.case.finished`, `test.finished`, `test.failed` |
 | Failure | compile/link failure -> build error; failed test -> non-zero exit; missing runner -> diagnostic |
 
 Steps:
 
-1. Discover in-source and `tests/` targets; apply the filter/list mode.
-2. Build test binaries with the `test` profile through the normal pipeline.
-3. Start the configured runner (native, emulator, or custom) per target.
-4. Execute cases in deterministic order; capture output and diagnostics.
-5. Write results and logs to `.cora-build/reports/test/`.
-6. Return non-zero if any test fails; keep independent target results.
+1. Classify `test/`, `tests/`, `*_test.cora`, and explicit manifest targets.
+2. Parse source modules, collect top-level test-like functions from the AST, and
+   publish a deterministic `TestIndex`.
+3. Apply `--list`, filters, tags, skip rules, and sharding for the run plan; the
+   full discovered set remains the compilation input unless a target is
+   explicitly narrowed.
+4. In S04, validate signatures and lower each entry to CIR `TestEntry` plus a
+   `cora_test_<id>` wrapper body with the fixed C ABI.
+5. For each target, generate the sorted descriptor table and harness CIR after
+   target layout is known, then build and link through the ordinary
+   backend/link pipeline.
+6. Start the configured runner (native, emulator, or custom) per target and run
+   cases in canonical order. Restart the remaining selection after a crash.
+7. Write results and logs to `.cora-build/reports/test/`.
+8. Return non-zero if any test fails; keep independent target results.
 
 ## P24 -- Build and run benchmarks
 
 | Field | Value |
 | --- | --- |
-| Trigger | `cora bench` or a dedicated CI benchmark job |
-| Input | benchmark targets, `bench` profile, harness options, baseline |
+| Trigger | `cora bench`, `cora test --bench`, or a dedicated CI benchmark job |
+| Input | benchmark targets from test modules and `benches/`, `bench` profile, calibration options, baseline |
 | Output | benchmark binaries, measurements, report, regression verdict |
 | Granularity | benchmark target / case / sample |
 | Parallelism | build in parallel; measurements run with controlled concurrency |
@@ -597,12 +606,40 @@ Steps:
 
 Steps:
 
-1. Discover `benches/` targets or explicit `[[bench]]` entries.
-2. Build with the `bench` profile through the normal pipeline.
-3. Warm up, then collect the configured samples with a fixed seed.
-4. Record wall/CPU time, allocations, and environment metadata.
+1. Discover `bench`, `bench_*`, and `test_bench` entries in test modules and
+   `benches/` targets, or use explicit `[[bench]]` entries.
+2. Build with the `bench` profile through the normal pipeline and generated CIR
+   wrappers.
+3. Warm up, calibrate `B.N`, then collect the configured samples with a fixed
+   seed and controlled concurrency.
+4. Record wall/CPU time, allocations, custom metrics, and environment metadata.
 5. Write results and baselines to `.cora-build/reports/bench/`.
 6. Compare with the baseline when requested and report the first regression.
+
+## P24B -- Run a fuzz campaign
+
+| Field | Value |
+| --- | --- |
+| Trigger | `cora test --fuzz PATTERN` or a dedicated CI fuzz job |
+| Input | fuzz entries from test modules, seed corpus, cached corpus, coverage capability, fuzz options |
+| Output | new corpus inputs, crash reproducers, coverage summary, fuzz report |
+| Granularity | fuzz target / worker / input |
+| Parallelism | workers run in separate processes; corpus updates are content-addressed |
+| Cache | inputs stored under `testdata/fuzz/<target>/`; campaign results are reports, not compiler cache entries |
+| Events | `fuzz.started`, `fuzz.seed`, `fuzz.new_interest`, `fuzz.crash`, `fuzz.finished` |
+| Failure | crash/timeout is a found failure; missing coverage capability is a warning unless `--require-coverage` |
+
+Steps:
+
+1. Discover fuzz entries and decode registered seeds through the deterministic
+   type schema.
+2. Run seeds as regression subtests during ordinary `cora test`; stop mutation
+   if a seed fails.
+3. For an explicit campaign, load the seed and cached corpora and start worker
+   processes.
+4. Persist each candidate before execution, mutate, and record new coverage.
+5. Minimize and save crashes as content-addressed reproducers.
+6. Update the corpus atomically and write the campaign report.
 
 ## P25 -- Resolve, fetch, and verify packages
 

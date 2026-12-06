@@ -218,8 +218,23 @@
 | `include/cora/Driver/Watch.h` | Watch mode | S00 (proposed) |
 | `include/cora/Driver/BuildScript.h` | `build.cora` model and plan extensions | S00 (proposed) |
 | `include/cora/Builtin/Registry.h` | Builtin module and sysroot registry | S00/S01 (proposed) |
+| `include/cora/Test/TestDiscovery.h` | File classification and AST test collection | S03/S04 (proposed) |
+| `include/cora/Test/TestManifest.h` | CIR test entries, tags, ids, and wrapper metadata | S04 (proposed) |
+| `include/cora/Test/TestHarness.h` | Table/harness generation contract | S05/S12 (proposed) |
 | `include/cora/Test/TestRunner.h` | Test discovery, harness, execution | S00/tool (proposed) |
-| `include/cora/Bench/BenchmarkRunner.h` | Benchmark discovery, harness, reports | S00/tool (proposed) |
+| `src/cora/Test/TestDiscovery.cpp` | AST collector and deterministic test index | S03/S04 (proposed) |
+| `src/cora/Test/TestLowering.cpp` | CIR wrappers and test entries | S04 (proposed) |
+| `src/cora/Test/TestHarness.cpp` | Sorted table and harness CIR generation | S05/S12 (proposed) |
+| `src/cora/Test/TestRunner.cpp` | Test execution and reports | S00/tool (proposed) |
+| `include/cora/Bench/BenchmarkRunner.h` | Benchmark discovery, calibration, reports | S00/tool (proposed) |
+| `src/cora/Bench/BenchmarkRunner.cpp` | Benchmark execution and calibration | S00/tool (proposed) |
+| `include/cora/Fuzz/FuzzRunner.h` | Seed corpus, mutation, coverage, minimization | S00/tool (proposed) |
+| `src/cora/Fuzz/FuzzRunner.cpp` | Fuzz campaign and corpus management | S00/tool (proposed) |
+| `builtin/test/abi.h` | Versioned C test/frame/table ABI | S04/S12 (proposed) |
+| `builtin/test/harness.cora` | Hosted/freestanding harness entry | S12 (proposed) |
+| `builtin/bench/bench.c` | Benchmark frame, timers, allocation counters, calibration | S12 (proposed) |
+| `builtin/fuzz/fuzz.c` | Seed decoder, mutation runtime, and corpus hooks | S12 (proposed) |
+| `builtin/fuzz/coverage.c` | Backend-neutral coverage callback | S12 (proposed) |
 | `include/cora/Package/PackageManager.h` | Resolve/fetch/lock/vendor/publish | S00/tool (proposed) |
 | `include/cora/Package/Registry.h` | Registry index and client | S00/tool (proposed) |
 | `include/cora/Package/PackageArchive.h` | Archive manifest and verification | S14/tool (proposed) |
@@ -343,8 +358,12 @@
 | `src/cora/Driver/BuildScript.cpp` | Deterministic `build.cora` runner | S00 |
 | `src/cora/Driver/Watch.cpp` | Watch loop | S00 |
 | `src/cora/Builtin/Registry.cpp` | Builtin/sysroot resolution | S00/S01 |
-| `src/cora/Test/TestRunner.cpp` | Test discovery/execution | S00/tool |
-| `src/cora/Bench/BenchmarkRunner.cpp` | Benchmark execution/reports | S00/tool |
+| `src/cora/Test/TestDiscovery.cpp` | AST collection and test-index caching | S03/S04 |
+| `src/cora/Test/TestLowering.cpp` | CIR wrappers and test entries | S04 |
+| `src/cora/Test/TestHarness.cpp` | Sorted table and harness CIR | S05/S12 |
+| `src/cora/Test/TestRunner.cpp` | Test execution and reports | S00/tool |
+| `src/cora/Bench/BenchmarkRunner.cpp` | Benchmark calibration/reports | S00/tool |
+| `src/cora/Fuzz/FuzzRunner.cpp` | Fuzz campaign/corpus | S00/tool |
 | `src/cora/Package/PackageManager.cpp` | Resolve/fetch/lock/vendor | S00/tool |
 | `src/cora/Package/Registry.cpp` | Registry index/client | S00/tool |
 | `src/cora/Package/PackageArchive.cpp` | Package archive verification | S14/tool |
@@ -414,7 +433,11 @@
 | `tests/Cora/Publish/` | Output atomicity/collision/reproducibility | Proposed |
 | `tests/Cora/BuildScript/` | Determinism/sandbox/plan cache | Proposed |
 | `tests/Cora/Test/` | Discovery/harness/runner/filtering | Proposed |
-| `tests/Cora/Bench/` | Harness/profile/reporting | Proposed |
+| `tests/Cora/Test/Discovery.test.cpp` | File classification, names, tags, canonical ids | Proposed |
+| `tests/Cora/Test/TestAbi.test.cpp` | CIR wrappers, symbol/table stability, serialization | Proposed |
+| `tests/Cora/Test/Runner.test.cpp` | Protocol, filters, timeout, crash resume | Proposed |
+| `tests/Cora/Bench/` | Harness/profile/calibration/reporting | Proposed |
+| `tests/Cora/Fuzz/` | Seeds, corpus, determinism, minimization | Proposed |
 | `tests/Cora/Package/` | Resolution/lockfile/checksum/vendor | Proposed |
 | `tests/Cora/Builtin/` | Sysroot precedence/shadowing | Proposed |
 | `tests/projects/` | End-to-end project/workspace fixtures | Proposed |
@@ -428,6 +451,7 @@
 | `design/README.md` | Design index, conventions, status legend | Present |
 | `design/pipeline.md` | Canonical stage graph, IRs, cache boundaries | Present |
 | `design/toolchain.md` | Driver, session, manifest, build graph, CLI, tests, benchmarks, packages | Present |
+| `design/testing.md` | Test discovery, CIR test ABI, harness, filters/tags, benchmarks, fuzzing | Present |
 | `design/structure.md` | Repository/project layout, builtins, cache/build roots | Present |
 | `design/source.md` | Source manager and module graph | Present |
 | `design/lexer.md` | Lexer stage | Present |

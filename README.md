@@ -80,6 +80,31 @@ compiled by a conforming C compiler. The LLVM IR backend emits portable
 textual IR directly from the SSA CFG AIR and requires no LLVM library at
 compiler build time.
 
+## Testing, benchmarks, and fuzzing
+
+`cora test` discovers tests from the AST at build time. Files under `test/` or
+`tests/`, and any `*_test.cora` file, contain test modules; standalone benchmark
+sources live in `benches/`. Functions named `test` or `test_*` are tests; `bench`, `bench_*`, `test_bench`, or
+`test_bench_*` are micro-benchmarks; `fuzz`, `fuzz_*`, `test_fuzz`, or
+`test_fuzz_*` are fuzz targets. The reference project is
+`examples/pro/test/calc.cora`.
+
+```text
+cora test examples/pro
+cora test examples/pro --list
+cora test examples/pro --filter 'calc \[add\]' --tag integration
+cora test examples/pro --no-run
+cora test examples/pro --bench
+cora test examples/pro --fuzz test_fuzz --fuzztime 30s
+```
+
+Every discovered entry is lowered to a target-independent CIR wrapper with the
+fixed C ABI `uint32_t cora_test_<id>(void)`. C, LLVM, WebAssembly, and custom
+backends emit the same symbols and descriptor layout, so the built-in runtime
+does not depend on the backend. Normal `cora test` runs fuzz seed corpora as
+regression tests; mutation and coverage-guided fuzzing only run with `--fuzz`.
+See [`design/testing.md`](design/testing.md) for the full design.
+
 ## Design documentation
 
 The language, compiler pipeline, toolchain, and repository layout are specified

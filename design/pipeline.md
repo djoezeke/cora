@@ -77,7 +77,7 @@ Why this split:
                  | AST
                  v
   +-----------------------------+
-  | S04 Lower to CIR            |-------> CIR (untyped bodies and tables)
+  | S04 Lower to CIR            |-------> CIR (untyped bodies, declarations, test metadata)
   +--------------+--------------+
                  | CIR
                  v
@@ -141,7 +141,7 @@ dependent. S12 forks by codegen unit; S13 forks by link unit.
 | S01 | Source discovery | `BuildPlan`, packages, imports | `SourceSnapshot`, `ModuleGraph` | `source` | file / module | file path + cfg |
 | S02 | Lex | source bytes | `TokenArtifact` | `tokens` | source file | independent |
 | S03 | Parse | tokens | `AstArtifact` | `ast` | source file, declaration ranges | independent |
-| S04 | CIR lowering | AST | `CIR` | `cir` | declaration | cfg only |
+| S04 | CIR lowering | AST + test discovery config | `CIR` (including test entries/wrappers) | `cir` | declaration | cfg only |
 | S05 | Name/type/layout | CIR + dependency interfaces | `SemanticUnit` | `sema` | module + declaration | data model + ABI |
 | S06 | Comptime | CIR/AIR const expressions | `ConstArtifact` | `comptime` | const query | data model |
 | S07 | Monomorphization | generic item + instance args | `InstanceArtifact` | `mono` | generic instance | data model + ABI |
@@ -169,8 +169,17 @@ stages. They are workflows built on S00-S14:
 
 - `cora test` builds test targets through the normal pipeline with the `test`
   profile, then executes them with the builtin harness or a configured runner.
+  Discovery is a query over the S03 AST; S04 lowers each entry to a
+  target-independent CIR wrapper and `TestEntry`, and the harness generator
+  builds the target-specific table after layout, so every backend emits the
+  same `cora_test_<id>` C ABI. Filtering, tags, and sharding select entries at
+  run time and do not change the compilation key.
 - `cora bench` builds benchmark targets with the `bench` profile, then measures
-  them with the builtin harness.
+  them with the builtin harness. `cora test --bench` runs benchmark entries
+  discovered in test modules and `benches/` targets.
+- `cora test --fuzz PATTERN` runs the fuzz workflow: seed regression is part of
+  ordinary tests, while mutation and coverage instrumentation only run in an
+  explicit fuzz campaign.
 - `cora pkg add/remove/update/fetch/vendor` resolves and verifies packages
   before S00; top-level legacy spellings may alias these commands. They never
   compile code.

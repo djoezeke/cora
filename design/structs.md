@@ -275,16 +275,27 @@ Naming conventions:
 | `BuildScriptContext` | Restricted host API context | workspace, manifest, lock, targets, cache/build roots | driver -> script | session |
 | `BuildStep` | Declared custom action | id, program, args, inputs, outputs, deps, env, cache policy | build script -> planner | cache key |
 | `BuildPlanExtension` | Targets/steps added by a script | generated sources, targets, steps, installs, digests | script runner -> planner | cache |
-| `TestSpec` | Manifest test target | name, path, harness, runner, profile, hermetic | manifest -> test runner | cache key |
-| `TestCase` | Discovered test case | id, name, span, ignored, should_panic | harness -> runner | session |
-| `TestOptions` | Test invocation options | filter, list, no-run, jobs, target, runner | driver -> test runner | session |
-| `TestResult` | One case result | status, duration, output, diagnostics | runner -> summary | session |
-| `TestSummary` | Test run summary | passed/failed/ignored, per-target results, exit code | runner -> driver | session (opt-in cache) |
-| `BenchSpec` | Manifest benchmark target | name, path, harness, profile, baseline | manifest -> benchmark runner | cache key |
-| `BenchmarkCase` | Discovered benchmark | id, name, setup, body, seed | harness -> runner | session |
-| `BenchmarkOptions` | Benchmark invocation options | filter, warmup, samples, baseline, tolerance | driver -> benchmark runner | session |
-| `BenchmarkResult` | One benchmark measurement | case, wall/cpu time, allocations, environment, samples | runner -> summary | session |
+| `TestSpec` | Manifest test target | name, paths, harness, runner, profile, tags, hermetic | manifest -> test runner | cache key |
+| `TestIndex` | Build-time AST discovery result | schema, source digests, discovered entries, classifier config | test collector -> planner/list | cache |
+| `TestDecl` | One AST-level test-like declaration | kind, function node, name, tags, options, span | AST collector -> test lowering | session/cache |
+| `TestEntry` | Target-independent CIR test record | id, names, tags, owner body, wrapper body, kind, flags, timeout, span | test lowering -> sema/backends | cache |
+| `TestTable` | Linked descriptor table | ABI version, sorted descriptors, package, target | harness generator -> runtime | cache |
+| `TestWrapper` | Generated C ABI body | `cora_test_<id>` symbol, no params, `u32` result, owner call | test lowering -> S05-S12 | cache |
+| `TestCase` | Discovered runnable case | id, path, kind, tags, ignored, should_panic, serial, hermetic, timeout | TestIndex -> runner | session |
+| `TestOptions` | Test invocation options | filter, skip, exact, tags, shard, list, no-run, threads, timeout, format, target, runner, cache-results | driver -> test runner | session |
+| `TestResult` | One case result | status, duration, output, diagnostics, crash signal | runner -> summary | session |
+| `TestSummary` | Test run summary | passed/failed/ignored counts, per-target results, exit code | runner -> driver | session (opt-in cache) |
+| `BenchSpec` | Manifest benchmark target | name, path, harness, profile, tags, baseline | manifest -> benchmark runner | cache key |
+| `BenchmarkCase` | Discovered benchmark | id, path, wrapper, tags, seed | TestIndex -> runner | session |
+| `BenchmarkOptions` | Benchmark invocation options | filter, tags, warmup, count, benchtime, baseline, tolerance | driver -> benchmark runner | session |
+| `BenchmarkResult` | One benchmark measurement | case, N, wall/cpu time, allocations, metrics, environment, samples | runner -> summary | session |
 | `BenchmarkSummary` | Benchmark run summary | results, baseline delta, regression verdict | runner -> driver | session |
+| `FuzzSpec` | Manifest fuzz target | name, path, tags, corpus dirs, seed | manifest -> fuzz runner | cache key |
+| `FuzzCase` | Discovered fuzz target | id, path, wrapper, tags, seeds, type schema | TestIndex -> runner | session |
+| `FuzzInput` | Content-addressed corpus entry | digest, bytes, schema digest, origin | corpus -> fuzz worker | cache/session |
+| `FuzzOptions` | Fuzz invocation options | filter, tags, fuzztime, workers, seed, corpus, minimize | driver -> fuzz runner | session |
+| `FuzzResult` | Fuzz campaign outcome | target, executions, coverage, new inputs, crashes, duration | runner -> summary | session |
+| `FuzzCrash` | Reproducer | input digest, input bytes, test path, signal, minimized | fuzz worker -> report | cache |
 | `PackageSource` | Dependency source | kind, registry/git/path, revision, checksum | manifest/lock -> resolver | cache key |
 | `PackageRequirement` | One dependency requirement | name, version req, features, optional, dev/build kind | manifest -> resolver | cache key |
 | `ResolvedPackage` | Pinned package | name, version, source, checksum, features, deps | resolver -> lockfile/planner | cache |

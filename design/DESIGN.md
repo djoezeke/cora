@@ -221,10 +221,15 @@ system is not required for the default path. A project that needs generated
 sources or custom steps adds a deterministic `build.cora` script; it extends the
 declarative manifest rather than replacing it.
 
-Tests and benchmarks are first-class targets with built-in harnesses. A test
+Tests and benchmarks are first-class targets with built-in harnesses. Test
+discovery is Go style and happens from the build-time AST: `test/`, `tests/`,
+and `*_test.cora` modules contribute `test`, `bench`, and `fuzz` functions
+without registration macros. Each entry is lowered to a target-independent CIR
+wrapper with one C ABI, so the same test source works with every backend. A test
 target uses the normal compiler pipeline and `test` profile; a benchmark target
 uses the `bench` profile and a separate runner. The package manager resolves,
-verifies, locks, and vendors dependencies but never compiles code.
+verifies, locks, and vendors dependencies but never compiles code. See
+[`testing.md`](testing.md).
 
 The cache root is `.cora-cache/` and the build root is `.cora-build/`. They are
 separate generated directories with independent cleanup, sharing, and CI
@@ -445,6 +450,8 @@ The toolchain is designed to be usable without a second build system:
 - [`toolchain.md`](toolchain.md) -- driver, session, manifest, build planner,
   CLI, build scripts, testing, benchmarking, package management, output layout,
   and watch mode.
+- [`testing.md`](testing.md) -- AST test discovery, the CIR test ABI, the
+  harness, filters and tags, benchmarks, and fuzzing.
 - [`structure.md`](structure.md) -- toolchain repository layout, Cora project
   layout, builtins, and `.cora-cache`/`.cora-build` ownership.
 - [`source.md`](source.md) -- source snapshots, module identity, import
