@@ -170,7 +170,7 @@ public:
 private:
     void emit_locked(const Diagnostic &diagnostic);
     void write_header(const Diagnostic &diagnostic, SourceSpan span);
-    void write_snippet(const Label &label);
+    void write_snippet(const Label &label, Severity severity);
 
     const SourceManager &source_manager_;
     std::ostream &out_;

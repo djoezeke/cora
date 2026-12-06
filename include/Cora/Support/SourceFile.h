@@ -36,16 +36,19 @@ public:
         return content_;
     }
 
-    /// Map a 0-based byte offset to a 1-based line and column.
+    /// Map a 0-based byte offset to a 1-based line and byte column.
     [[nodiscard]] LineCol GetLineCol(std::uint32_t byte_offset) const
     {
         ensure_line_offsets();
 
+        const auto bounded_offset = static_cast<std::uint32_t>(
+            std::min<std::size_t>(byte_offset, content_.size()));
         const auto it =
-            std::upper_bound(lines_.begin(), lines_.end(), byte_offset);
+            std::upper_bound(lines_.begin(), lines_.end(), bounded_offset);
         const auto line_index =
             static_cast<std::size_t>(std::distance(lines_.begin(), it) - 1);
-        const std::uint32_t column_offset = byte_offset - lines_[line_index];
+        const std::uint32_t column_offset =
+            bounded_offset - lines_[line_index];
         return LineCol{static_cast<std::uint32_t>(line_index + 1),
                        column_offset + 1};
     }

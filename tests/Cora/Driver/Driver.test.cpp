@@ -174,7 +174,30 @@ TEST_CASE("driver does not generate CIR cache for parse errors",
     const int result =
         runDriver({"--emit", "cir", project.root.string()}, out, err);
     REQUIRE(result != 0);
+    REQUIRE(err.str().find("main.cora:") != std::string::npos);
+    REQUIRE(err.str().find("expected") != std::string::npos);
+    REQUIRE(err.str().find('^') != std::string::npos);
     REQUIRE_FALSE(fs::exists(project.root / ".cora-cache" / "c"));
+}
+
+TEST_CASE("fmt and vet render syntax diagnostics with source locations",
+          "[driver][diagnostics]")
+{
+    TemporaryProject project;
+    const fs::path source = project.root / "src" / "main.cora";
+    writeFile(source, "pub func main( -> u32 { return 0; }\n");
+
+    std::ostringstream fmt_out;
+    std::ostringstream fmt_err;
+    REQUIRE(runDriver({"fmt", source.string()}, fmt_out, fmt_err) != 0);
+    REQUIRE(fmt_err.str().find("main.cora:") != std::string::npos);
+    REQUIRE(fmt_err.str().find("expected") != std::string::npos);
+    REQUIRE(fmt_err.str().find('^') != std::string::npos);
+
+    std::ostringstream vet_out;
+    std::ostringstream vet_err;
+    REQUIRE(runDriver({"vet", "--no-cache", "--no-manifest", source.string()},
+                      vet_out, vet_err) != 0);
 }
 
 TEST_CASE("driver can disable its compiler cache", "[driver][cache]")

@@ -5,6 +5,8 @@
 #include <Cora/CIR/Writer.h>
 #include <Cora/CodeGen/CBackend.h>
 #include <Cora/CodeGen/LLVMBackend.h>
+#include <Cora/Core/DiagnosticEmitter.h>
+#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Driver/Driver.h>
 #include <Cora/Driver/Manifest.h>
 #include <Cora/Frontend/Lower.h>
@@ -335,16 +337,41 @@ namespace cora::driver
             }
         }
 
-        void printParseErrors(std::ostream &err, const core::SourceManager &sm,
-                              const ParsedFile &file)
+        [[nodiscard]] bool hasParseErrors(const ast::AST &syntax)
         {
-            for (const ast::ParseError &error : file.ast.errors)
+            return std::any_of(
+                syntax.errors.begin(), syntax.errors.end(),
+                [](const ast::ParseError &error)
+                { return diag::is_error_severity(error.severity); });
+        }
+
+        void reportParseDiagnostics(const ast::AST &syntax,
+                                    diag::DiagnosticEngine &diagnostics)
+        {
+            for (const ast::ParseError &error : syntax.errors)
             {
-                err << file.path.string();
-                if (const auto location = sm.resolve_location(error.span))
-                    err << ':' << location->line << ':' << location->column;
-                err << ": error: " << error.message << '\n';
+                diag::DiagnosticBuilder builder =
+                    diagnostics.diag(error.id, error.span);
+                if (builder.active())
+                {
+                    builder.message(error.message);
+                }
             }
+        }
+
+        void addDiagnosticOutput(diag::DiagnosticEngine &diagnostics,
+                                 const core::SourceManager &sources,
+                                 std::ostream &err)
+        {
+            diagnostics.add_output(diag::DiagnosticFormat::Terminal, sources,
+                                   err);
+        }
+
+        void reportMessages(const std::vector<std::string> &messages,
+                            diag::DiagnosticEngine &diagnostics)
+        {
+            for (const std::string &message : messages)
+                diagnostics.error(message);
         }
 
         [[nodiscard]] std::vector<fs::path> discoverSources(
@@ -374,6 +401,7 @@ namespace cora::driver
             const std::vector<fs::path> &entries,
             const std::optional<Manifest> &manifest,
             std::vector<ParsedFile> &files, core::SourceManager &sm,
+            diag::DiagnosticEngine &diagnostics,
             std::string &error)
         {
             std::deque<fs::path> pending;
@@ -416,11 +444,9 @@ namespace cora::driver
                     lexer::Lexer(parsed.ast.source).lex();
                 parser::Parser parser(parsed.ast);
                 (void)parser.parse();
-                if (!parsed.ast.errors.empty())
+                reportParseDiagnostics(parsed.ast, diagnostics);
+                if (hasParseErrors(parsed.ast) || diagnostics.has_errors())
                 {
-                    std::ostringstream message;
-                    printParseErrors(message, sm, parsed);
-                    error = message.str();
                     return false;
                 }
 
@@ -519,14 +545,12 @@ namespace cora::driver
             return true;
         }
 
-        void printDumpErrors(std::ostream &err, const Compilation &compilation)
+        void reportDumpErrors(const Compilation &compilation,
+                              diag::DiagnosticEngine &diagnostics)
         {
-            for (const std::string &message : compilation.lowered.errors)
-                err << message << '\n';
-            for (const std::string &message : compilation.legacy_air.errors)
-                err << message << '\n';
-            for (const std::string &message : compilation.cfg.errors)
-                err << message << '\n';
+            reportMessages(compilation.lowered.errors, diagnostics);
+            reportMessages(compilation.legacy_air.errors, diagnostics);
+            reportMessages(compilation.cfg.errors, diagnostics);
         }
 
         [[nodiscard]] std::string dumpCfg(const air::CfgModule &cfg)
@@ -995,23 +1019,34 @@ namespace cora::driver
                     core::SourceManager source_manager;
                     const auto file_id =
                         source_manager.add_virtual_file(path.string(), source);
+                    diag::DiagnosticOptions diagnostic_options;
+                    diagnostic_options.show_summary = false;
+                    diag::DiagnosticEngine diagnostics(diagnostic_options);
+                    addDiagnosticOutput(diagnostics, source_manager, err);
                     ast::AST syntax_ast;
                     syntax_ast.file_id = file_id;
                     syntax_ast.source = source;
                     syntax_ast.tokens = lexer::Lexer(syntax_ast.source).lex();
                     parser::Parser source_parser(syntax_ast);
                     const ast::AST &syntax = source_parser.parse();
-                    if (!syntax.errors.empty())
+                    reportParseDiagnostics(syntax, diagnostics);
+                    if (hasParseErrors(syntax))
                     {
-                        ParsedFile file{path, syntax};
-                        printParseErrors(err, source_manager, file);
+                        diagnostics.finish();
                         return 1;
                     }
+                    diagnostics.finish();
                     const std::string joined =
                         join_function_signature_lines(source, syntax);
                     core::SourceManager formatted_sources;
                     const auto formatted_file =
                         formatted_sources.add_virtual_file(path.string(), joined);
+                    diag::DiagnosticOptions formatted_options;
+                    formatted_options.show_summary = false;
+                    diag::DiagnosticEngine formatted_diagnostics(
+                        formatted_options);
+                    addDiagnosticOutput(formatted_diagnostics,
+                                        formatted_sources, err);
                     ast::AST formatted_ast;
                     formatted_ast.file_id = formatted_file;
                     formatted_ast.source = joined;
@@ -1020,12 +1055,14 @@ namespace cora::driver
                     parser::Parser formatted_parser(formatted_ast);
                     const ast::AST &formatted_syntax =
                         formatted_parser.parse();
-                    if (!formatted_syntax.errors.empty())
+                    reportParseDiagnostics(formatted_syntax,
+                                           formatted_diagnostics);
+                    if (hasParseErrors(formatted_syntax))
                     {
-                        ParsedFile file{path, formatted_syntax};
-                        printParseErrors(err, formatted_sources, file);
+                        formatted_diagnostics.finish();
                         return 1;
                     }
+                    formatted_diagnostics.finish();
                     const std::string formatted =
                         format_source(joined, formatted_syntax,
                                       static_cast<std::size_t>(configured_width),
@@ -1136,11 +1173,19 @@ namespace cora::driver
             }
             core::SourceManager sources;
             std::vector<ParsedFile> files;
-            if (!parseInputs(entries, manifest, files, sources, config_error))
+            diag::DiagnosticOptions parse_options;
+            parse_options.show_summary = false;
+            diag::DiagnosticEngine parse_diagnostics(parse_options);
+            addDiagnosticOutput(parse_diagnostics, sources, err);
+            if (!parseInputs(entries, manifest, files, sources,
+                             parse_diagnostics, config_error))
             {
-                err << config_error << '\n';
+                parse_diagnostics.finish();
+                if (!config_error.empty())
+                    err << config_error << '\n';
                 return 1;
             }
+            parse_diagnostics.finish();
             const bool use_cache =
                 config_bool(settings, "cache", true) &&
                 !(parsed->provided("no_cache") &&
@@ -1185,16 +1230,24 @@ namespace cora::driver
             frontend::LowerResult lowered = frontend::lower(units);
             if (!lowered.ok())
             {
-                for (const std::string &message : lowered.errors)
-                    err << message << '\n';
+                diag::DiagnosticOptions options;
+                options.show_summary = false;
+                diag::DiagnosticEngine diagnostics(options);
+                addDiagnosticOutput(diagnostics, sources, err);
+                reportMessages(lowered.errors, diagnostics);
+                diagnostics.finish();
                 return 1;
             }
             sema::SymbolTable symbols;
             std::vector<std::string> name_errors;
+            diag::DiagnosticOptions analysis_options;
+            analysis_options.show_summary = false;
+            diag::DiagnosticEngine analysis_diagnostics(analysis_options);
+            addDiagnosticOutput(analysis_diagnostics, sources, err);
             if (!sema::NameResolver{}.resolve(lowered.cir, symbols, name_errors))
             {
-                for (const std::string &message : name_errors)
-                    err << message << '\n';
+                reportMessages(name_errors, analysis_diagnostics);
+                analysis_diagnostics.finish();
                 return 1;
             }
             const air::AIRModule analysis =
@@ -1203,10 +1256,15 @@ namespace cora::driver
                 sema::BorrowChecker{}.check(lowered.cir);
             if (!analysis.verified || !borrow_errors.empty())
             {
-                for (const std::string &message : analysis.errors)
-                    err << message << '\n';
+                reportMessages(analysis.errors, analysis_diagnostics);
                 for (const sema::BorrowError &borrow : borrow_errors)
-                    err << borrow.message << '\n';
+                {
+                    diag::DiagnosticBuilder builder =
+                        analysis_diagnostics.error(borrow.message);
+                    if (borrow.span.is_valid())
+                        builder.primary(borrow.span);
+                }
+                analysis_diagnostics.finish();
                 return 1;
             }
             if (use_cache)
@@ -1228,9 +1286,11 @@ namespace cora::driver
                     }
                 }
                 if (cache_error)
-                    err << "cora vet: warning: unable to write analysis cache: "
-                        << cache_error.message() << '\n';
+                    analysis_diagnostics.warning(
+                        "unable to write analysis cache: " +
+                        cache_error.message());
             }
+            analysis_diagnostics.finish();
             if (config_bool(settings, "verbose", false))
                 out << "vet passed: " << files.size() << " source file(s)\n";
             return 0;
@@ -1504,14 +1564,24 @@ namespace cora::driver
         const auto start_time = std::chrono::steady_clock::now();
         core::SourceManager sources;
         std::vector<ParsedFile> files;
+        diag::DiagnosticOptions parse_options;
+        parse_options.show_summary = false;
+        diag::DiagnosticEngine parse_diagnostics(parse_options);
+        addDiagnosticOutput(parse_diagnostics, sources, err);
         std::string error;
-        if (!parseInputs(entries, manifest, files, sources, error))
+        if (!parseInputs(entries, manifest, files, sources, parse_diagnostics,
+                         error))
         {
-            err << error;
-            if (!error.empty() && error.back() != '\n')
-                err << '\n';
+            parse_diagnostics.finish();
+            if (!error.empty())
+            {
+                err << error;
+                if (error.back() != '\n')
+                    err << '\n';
+            }
             return 1;
         }
+        parse_diagnostics.finish();
 
         std::vector<frontend::SourceUnit> units;
         units.reserve(files.size());
@@ -1565,6 +1635,10 @@ namespace cora::driver
             cache::CacheNamespace::CIR, cir_key, "cir", ".cir");
 
         Compilation compilation;
+        diag::DiagnosticOptions diagnostic_options;
+        diagnostic_options.show_summary = false;
+        diag::DiagnosticEngine diagnostics(diagnostic_options);
+        addDiagnosticOutput(diagnostics, sources, err);
         std::string cache_error;
         const auto cache_lookup =
             options.cache_enabled
@@ -1599,7 +1673,8 @@ namespace cora::driver
         }
         if (!compilation.lowered.ok())
         {
-            printDumpErrors(err, compilation);
+            reportDumpErrors(compilation, diagnostics);
+            diagnostics.finish();
             return 1;
         }
         if (!cached_cir && options.cache_enabled)
@@ -1610,8 +1685,8 @@ namespace cora::driver
                 cir_cache.put(cache::CacheNamespace::CIR, cir_key, "cir",
                               ".cir", bytes);
             if (!write_result.published)
-                err << "cora: warning: unable to write CIR cache: "
-                    << write_result.error << '\n';
+                diagnostics.warning("unable to write CIR cache: " +
+                                    write_result.error);
         }
 
         sema::SymbolTable symbols;
@@ -1619,23 +1694,34 @@ namespace cora::driver
         if (!sema::NameResolver{}.resolve(compilation.lowered.cir, symbols,
                                           name_errors))
         {
-            for (const std::string &message : name_errors)
-                err << message << '\n';
+            reportMessages(name_errors, diagnostics);
+            diagnostics.finish();
             return 1;
         }
 
         compilation.legacy_air =
             air::SemanticAnalyzer{}.analyze(compilation.lowered.cir);
-        if (!compilation.legacy_air.verified)
+        const auto borrow_errors =
+            sema::BorrowChecker{}.check(compilation.lowered.cir);
+        if (!compilation.legacy_air.verified || !borrow_errors.empty())
         {
-            printDumpErrors(err, compilation);
+            reportDumpErrors(compilation, diagnostics);
+            for (const sema::BorrowError &borrow : borrow_errors)
+            {
+                diag::DiagnosticBuilder builder =
+                    diagnostics.error(borrow.message);
+                if (borrow.span.is_valid())
+                    builder.primary(borrow.span);
+            }
+            diagnostics.finish();
             return 1;
         }
 
         compilation.cfg = air::lowerToCfg(compilation.lowered.cir);
         if (!compilation.cfg.verified)
         {
-            printDumpErrors(err, compilation);
+            reportDumpErrors(compilation, diagnostics);
+            diagnostics.finish();
             return 1;
         }
         compilation.cfg.module_id = files.front().path.stem().string();
@@ -1771,6 +1857,7 @@ namespace cora::driver
                 if (!writeOutput(output_path, content.str(), out, write_error))
                 {
                     err << "cora: " << write_error << '\n';
+                    diagnostics.finish();
                     return 2;
                 }
                 if (options.verbose && output_path != "-")
@@ -1795,12 +1882,14 @@ namespace cora::driver
             if (!writeOutput(header_path, compilation.c_header, out, write_error))
             {
                 err << "cora: " << write_error << '\n';
+                diagnostics.finish();
                 return 2;
             }
             if (options.verbose && header_path != "-")
                 out << "wrote " << header_path.string() << '\n';
         }
 
+        diagnostics.finish();
         return 0;
     }
 

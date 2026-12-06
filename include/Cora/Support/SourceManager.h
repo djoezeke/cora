@@ -48,6 +48,10 @@ public:
 
         std::ostringstream buffer;
         buffer << file.rdbuf();
+        if (file.bad())
+        {
+            return std::nullopt;
+        }
         return add_virtual_file(path, buffer.str());
     }
 
@@ -79,6 +83,7 @@ public:
         if (id == INVALID_FILE_ID || id >= files_.size() || files_[id] == nullptr)
             return false;
         const std::string path(files_[id]->GetPath());
+        retired_files_.push_back(std::move(files_[id]));
         files_[id] = std::make_unique<SourceFile>(id, path, std::move(content));
         return true;
     }
@@ -140,6 +145,7 @@ public:
 private:
     mutable std::shared_mutex mutex_;
     std::vector<std::unique_ptr<SourceFile>> files_;
+    std::vector<std::unique_ptr<SourceFile>> retired_files_;
     std::unordered_map<std::string, FileID> path_to_id_;
 };
 

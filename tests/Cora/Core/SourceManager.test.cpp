@@ -116,3 +116,17 @@ TEST_CASE("SourceManager reports missing files", "[core][sourcemanager]")
 
     REQUIRE_FALSE(manager.load_file(path.string()).has_value());
 }
+
+TEST_CASE("SourceManager updates virtual files without invalidating snapshots",
+          "[core][sourcemanager]")
+{
+    SourceManager manager;
+    const auto id = manager.add_virtual_file("editable.cora", "old source");
+    const auto *old_snapshot = manager.get_file(id);
+
+    REQUIRE(old_snapshot != nullptr);
+    REQUIRE(manager.update_virtual_file(id, "new source"));
+    REQUIRE(old_snapshot->GetContent() == std::string_view("old source"));
+    REQUIRE(manager.get_file(id)->GetContent() == std::string_view("new source"));
+    REQUIRE_FALSE(manager.update_virtual_file(9999, "invalid"));
+}

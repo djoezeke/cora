@@ -17,12 +17,14 @@ namespace cora::sema
                 {
                     if (!declared.insert(std::string(module.string(inst.name))).second)
                         errors.push_back({static_cast<cir::IIndex>(i),
-                                           "binding is declared more than once"});
+                                          "binding is declared more than once",
+                                          inst.span});
                 }
                 if ((inst.tag == cir::Tag::Assign || inst.tag == cir::Tag::Unary) &&
                     inst.a == cir::INull)
                     errors.push_back({static_cast<cir::IIndex>(i),
-                                      "borrowed value has no valid owner"});
+                                      "borrowed value has no valid owner",
+                                      inst.span});
             }
         }
         return errors;

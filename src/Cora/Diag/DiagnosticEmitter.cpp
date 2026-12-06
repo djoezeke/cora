@@ -77,7 +77,7 @@ void TextEmitter::emit_locked(const Diagnostic &diagnostic)
     {
         for (const Label &label : diagnostic.labels())
         {
-            write_snippet(label);
+            write_snippet(label, diagnostic.severity());
         }
     }
 
@@ -97,8 +97,19 @@ void TextEmitter::emit_locked(const Diagnostic &diagnostic)
     {
         for (const Suggestion &suggestion : diagnostic.suggestions())
         {
-            out_ << "  help: "
-                 << (suggestion.message.empty() ? "suggested fix"
+            out_ << "  help: ";
+            if (suggestion.span.is_valid())
+            {
+                if (const cora::core::SourceFile *file =
+                        source_manager_.get_file(suggestion.span.file_id))
+                {
+                    const cora::core::LineCol location =
+                        file->GetLineCol(suggestion.span.start_offset);
+                    out_ << file->GetPath() << ':' << location.line << ':'
+                         << location.column << ": ";
+                }
+            }
+            out_ << (suggestion.message.empty() ? "suggested fix"
                                                 : suggestion.message)
                  << '\n';
             out_ << "    replace with: "
@@ -170,7 +181,7 @@ void TextEmitter::write_header(const Diagnostic &diagnostic, SourceSpan span)
     out_ << '\n';
 }
 
-void TextEmitter::write_snippet(const Label &label)
+void TextEmitter::write_snippet(const Label &label, Severity severity)
 {
     if (!label.span.is_valid())
     {
@@ -213,8 +224,16 @@ void TextEmitter::write_snippet(const Label &label)
         }
     }
 
-    out_ << gutter << " | " << std::string(column, ' ')
-         << std::string(length, '^');
+    out_ << gutter << " | " << std::string(column, ' ');
+    if (color_)
+    {
+        out_ << color_for(severity);
+    }
+    out_ << std::string(length, '^');
+    if (color_)
+    {
+        out_ << "\033[0m";
+    }
     if (!label.message.empty())
     {
         out_ << ' ' << label.message;

@@ -42,6 +42,7 @@ TEST_CASE("TextEmitter renders clang-like source snippets", "[diag][emitter][tex
     REQUIRE(text.find("let value = 1;") != std::string::npos);
     REQUIRE(text.find("^^^^^ value") != std::string::npos);
     REQUIRE(text.find("note: declare a type") != std::string::npos);
+    REQUIRE(text.find("test.cora:1:5: rename the value") != std::string::npos);
     REQUIRE(text.find("replace with: other") != std::string::npos);
     REQUIRE(text.find("1 error, 0 warnings generated.") != std::string::npos);
 }

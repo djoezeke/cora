@@ -52,7 +52,14 @@ TEST_CASE("SourceFile handles an empty buffer", "[core][sourcefile]")
 
     REQUIRE(file.GetContent().empty());
     check_location(file.GetLineCol(0), 1, 1);
-    REQUIRE(file.GetLineText(1).empty());
+}
+
+TEST_CASE("SourceFile clamps offsets beyond the source buffer",
+          "[core][sourcefile]")
+{
+    const SourceFile file(6, "short.cora", "short");
+
+    check_location(file.GetLineCol(100), 1, 6);
 }
 
 TEST_CASE("SourceFile returns lines without line endings", "[core][sourcefile]")

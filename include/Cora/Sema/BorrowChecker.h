@@ -12,6 +12,7 @@ namespace cora::sema
     {
         cir::IIndex instruction = cir::INull;
         std::string message;
+        core::SourceSpan span{};
     };
 
     class BorrowChecker final

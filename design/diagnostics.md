@@ -1,13 +1,25 @@
 # Diagnostics
 
-> Status: **Implemented**. `DiagnosticEngine`, `Diagnostic`, `DiagnosticBuilder`,
-> `DiagnosticCodes`, `DiagnosticEmitter`, `DiagnosticConfig`,
-> `DiagnosticFlagParser`, and the four emitter formats exist and are tested
-> under `tests/Cora/Diag/`.
+> Status: **Core implemented; driver integration in progress**.
+> `DiagnosticEngine`, `Diagnostic`, `DiagnosticBuilder`, `DiagnosticCodes`,
+> `DiagnosticEmitter`, `DiagnosticConfig`, and `DiagnosticFlagParser` are
+> implemented and tested under `tests/Cora/Diag/`. The text, JSON, and LSP
+> emitters are implemented.
 
 Diagnostics are part of the compiler contract. They are stable, precise,
 thread-safe, and deterministic. A parallel build must produce the same messages
 in the same order as a serial build.
+
+## Current integration
+
+- The compiler, `cora fmt`, and `cora vet` render lexer/parser diagnostics
+  through the terminal emitter with source locations and snippets. Error
+  diagnostics stop the pipeline before CIR generation; parser warnings do not.
+- Compiler and `vet` semantic failures are routed through the diagnostic
+  engine. Borrow-checker errors retain their CIR source spans; other legacy
+  semantic/verifier errors may not yet have source spans.
+- JSON and LSP emitters are available to library clients, but the command-line
+  tools do not yet expose format-selection or diagnostic-flag options.
 
 ## Model
 
