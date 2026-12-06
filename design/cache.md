@@ -1,7 +1,8 @@
 # Content-addressed cache
 
-> Status: **Partial**. `ContentAddressedStorage`, `CIRCache`, `ObjectCache`,
-> `CacheKey`, `Digest`, and the `CacheNamespace`/`CachePolicy` vocabulary exist.
+> Status: **Partial**. The driver owns CIR cache keying, paths, and disk I/O;
+> `ContentAddressedStorage`, `ObjectCache`, `CacheKey`, `Digest`, and the
+> `CacheNamespace`/`CachePolicy` vocabulary also exist.
 > The action cache, artifact manifests, generalized stage cache, remote cache,
 > GC, and corruption quarantine are target design.
 
@@ -188,6 +189,14 @@ The cache does **not** contain:
 Those belong in `.cora-build/`, except source files, which belong in the source
 tree. See [`structure.md`](structure.md#cache-and-build-roots) for the full
 ownership table.
+
+Object files and other intermediate artifacts are written to `tmp/` while a
+task is running. They become reusable cache entries only after the task
+succeeds, the bytes are verified, and the artifact and action manifests are
+published atomically. An interrupted or failed task leaves no valid hit; stale
+temporary files are removed by the cache janitor. `.cora-build/` may contain a
+materialized copy of an object for inspection or linking, but that copy is not
+the canonical cache entry.
 
 ## Write protocol
 
@@ -377,10 +386,8 @@ artifact's digest.
 | --- | --- | --- |
 | `include/cora/Cache/ContentAddressedStorage.h` | CAS API/namespaces/policy | Present |
 | `include/cora/Cache/CacheKey.h` | Key aliases | Present |
-| `include/cora/Cache/CIRCache.h` | CIR-specific cache | Present |
 | `include/cora/Cache/ObjectCache.h` | Object cache | Present |
 | `src/cora/Cache/ContentAddressedStorage.cpp` | CAS implementation | Present |
-| `src/cora/Cache/CIRCache.cpp` | CIR cache implementation | Present |
 | `src/cora/Cache/ObjectCache.cpp` | Object cache implementation | Present |
 | `include/cora/Cache/StageKey.h` | Canonical stage key | Proposed |
 | `include/cora/Cache/ArtifactManifest.h` | Manifest and verification record | Proposed |

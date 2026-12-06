@@ -89,8 +89,6 @@ Naming conventions:
 | `ListView` | Non-owning CIR extra list | items, count | Body -> consumers | session |
 | `GenCir` | Lowering context | cir, body, parent, break/continue, result loc | ASTGen -> lowerer | session |
 | `ResLoc` | Result-location hint | kind/place | ASTGen -> AIR | session |
-| `CIRInput` | CIR cache key inputs | versions, source/module IDs, digests, options | driver -> CIR cache | cache key |
-| `CIRArtifact` | Cacheable CIR | key, input, interface digest, CIR, dumps, diagnostics | CIR stage -> CAS/sema | cache |
 | `CIRIncrementalResult` | Reuse statistics | reused/rebuilt decls, reused_all | CIR stage -> scheduler | session |
 | `CIRBuilder` | Safe CIR construction API | body/type/string allocators | lowerer -> CIR | session |
 | `CIRVerifier` | CIR invariant checker | errors | CIR stage -> scheduler | session |
@@ -355,7 +353,6 @@ Naming conventions:
 | `CacheLookup` | Lookup result | hit, key, path, reason, content digest | CAS -> stages | session |
 | `CacheWrite` | Write result | published, path, error | CAS -> publisher | session |
 | `ContentAddressedStorage` | CAS service | root, policy | session -> all | session |
-| `CIRCache` | CIR cache wrapper | storage | CIR stage | session |
 | `CIRLookup` | CIR lookup result | hit, key, path, artifact | CIR cache -> CIR stage | session |
 | `ObjectCache` | Object cache wrapper | storage | codegen | session |
 | `RemoteCache` | Remote cache interface | get/put | cache -> remote | wire |

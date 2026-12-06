@@ -20,6 +20,7 @@ if (NOT Catch2_FOUND)
 endif()
 
 add_executable(CoraCoreTests
+    Cora/Core/MultiArrayList.test.cpp
     Cora/Core/SourceFile.test.cpp
     Cora/Core/SourceLocation.test.cpp
     Cora/Core/SourceManager.test.cpp

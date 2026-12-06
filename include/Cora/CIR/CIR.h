@@ -12,23 +12,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace cora::cir
 {
-
-    /**
-     * The Header data when CIR is stored in a file.
-     */
-    struct Header {
-
-    };
-
 
     /// The complete CIR for one translation unit.
     struct CIR
@@ -139,46 +130,6 @@ namespace cora::cir
         std::size_t reused_declarations = 0;
         std::size_t rebuilt_declarations = 0;
         bool reused_all = false;
-    };
-
-    /// Everything that influences a CIR artifact. Keeping this explicit makes
-    /// cache keys stable and diagnostics reproducible.
-    struct CIRInput
-    {
-        std::string frontendVersion = "cora-frontend-v2";
-        std::string sourceFileId;
-        std::string moduleId;
-        core::Digest sourceDigest;
-        std::string frontendOptions;
-        std::vector<core::Digest> generatedInputDigests;
-
-        [[nodiscard]] std::string canonical() const;
-        [[nodiscard]] core::Digest key() const;
-    };
-
-    /// A cacheable compilation result.
-    ///
-    /// The CIR itself is kept in memory for the current compilation. Text
-    /// outputs are serialized so a cache hit can skip the whole front end.
-    struct CIRArtifact
-    {
-        core::Digest key;
-        CIRInput input;
-        core::Digest publicInterfaceDigest;
-        CIR cir;
-
-        std::string source;
-        std::string tokensDump;
-        std::string astDump;
-        std::string cirDump;
-        std::string airDump;
-        std::string cSource;
-        std::vector<std::string> diagnostics;
-        bool succeeded = false;
-
-        [[nodiscard]] std::vector<std::uint8_t> serialize() const;
-        [[nodiscard]] static std::optional<CIRArtifact> deserialize(
-            const std::vector<std::uint8_t> &bytes, std::string *error = nullptr);
     };
 
 } // namespace cora::cir

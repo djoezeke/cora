@@ -108,8 +108,10 @@
 
 | File | Role | Stage |
 | --- | --- | --- |
-| `include/cora/CIR/CIR.h` | CIR container, input, artifact, serialization API | S04 |
+| `include/cora/CIR/CIR.h` | CIR container and data tables | S04 |
 | `include/cora/CIR/Inst.h` | Instructions, bodies, type refs, extra lists | S04 |
+| `include/cora/CIR/Reader.h` | Read binary CIR cache artifacts | S04 |
+| `include/cora/CIR/Writer.h` | Write binary CIR cache artifacts | S04 |
 | `include/cora/CIR/GenCir.h` | Lowering context and emit helpers | S04 |
 | `include/cora/CIR/ResLoc.h` | Result-location abstraction | S04/S08 |
 | `include/cora/CIR/Printer.h` | Debug printer | S04 |
@@ -228,7 +230,6 @@
 | --- | --- | --- |
 | `include/cora/Cache/ContentAddressedStorage.h` | CAS, namespaces, policies, lookup/write | cross-cutting |
 | `include/cora/Cache/CacheKey.h` | Key aliases | cross-cutting |
-| `include/cora/Cache/CIRCache.h` | CIR cache wrapper | S04/cross-cutting |
 | `include/cora/Cache/ObjectCache.h` | Object cache wrapper | S12/cross-cutting |
 | `include/cora/Cache/StageKey.h` | Canonical stage key | cross-cutting (proposed) |
 | `include/cora/Cache/ArtifactManifest.h` | Manifest/verification record | cross-cutting (proposed) |
@@ -278,7 +279,7 @@
 | `src/cora/Lexer/Interner.cpp` | String interning | S02 |
 | `src/cora/AST/AST.cpp` | AST operations/dump/validate | S03 |
 | `src/cora/Parser/Parser.cpp` | Parser/incremental parse | S03 |
-| `src/cora/CIR/CIR.cpp` | CIR storage/serialization | S04 |
+| `src/cora/CIR/CIR.cpp` | CIR storage, reader and writer implementation | S04 |
 | `src/cora/AIR/AIR.cpp` | AIR skeleton/semantic analyzer | S08 |
 | `src/cora/Sema/Sema.cpp` | Semantic orchestrator | S05 |
 | `src/cora/Sema/NameResolver.cpp` | Name resolution | S05 |
@@ -292,7 +293,6 @@
 | `src/cora/MIR/MIR.cpp` | MIR placeholder | S11 |
 | `src/cora/CodeGen/CBackend.cpp` | Portable C emitter | S12 |
 | `src/cora/Cache/ContentAddressedStorage.cpp` | CAS implementation | cross-cutting |
-| `src/cora/Cache/CIRCache.cpp` | CIR cache | S04/cross-cutting |
 | `src/cora/Cache/ObjectCache.cpp` | Object cache | S12/cross-cutting |
 | `src/cora/Driver/Driver.cpp` | Driver stub | S00 |
 | `src/cora/Driver/Session.cpp` | Session placeholder | S00 |

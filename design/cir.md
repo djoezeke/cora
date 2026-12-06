@@ -1,10 +1,10 @@
 # CIR: the Cora Intermediate Representation
 
 > Status: **Partial**. `cora::cir::CIR`, `Body`, `Inst`, `InstList`,
-> `TypeRefInfo`, `Param`, `Field`, `GenCir`, `CIRInput`, and `CIRArtifact`
-> exist, along with AST-to-CIR lowering, declaration-key reuse, and binary
-> serialization. The typed interface manifest, verifier, and full instruction
-> set are target design.
+> `TypeRefInfo`, `Param`, `Field`, `GenCir`, `Reader`, and `Writer` exist,
+> along with AST-to-CIR lowering and binary CIR caching managed by the driver.
+> The typed interface manifest, verifier, and full instruction set are target
+> design.
 
 CIR is the first of Cora's two principal IRs. It is a stable, serializable,
 declaration-oriented representation of source syntax and declarations. It is
@@ -134,10 +134,9 @@ CIR lowering and semantic analysis collaborate on two related artifacts:
 
 CIR lowering does not compute the typed manifest. Semantic analysis builds it
 from the CIR plus dependency interfaces and publishes it as a separate artifact.
-`CIRArtifact` records the manifest digest so a cache reader can discover the
-interface without loading bodies. The digest is the early-cutoff signal: if it
-is unchanged, dependents do not need to re-run semantic analysis or code
-generation.
+The driver keys project CIR cache files from their source inputs and uses the
+CIR reader and writer to load and store binary CIR. Typed interface manifests
+and their early-cutoff behavior are target design.
 
 Proposed interface record:
 
@@ -218,33 +217,28 @@ and a stable code. A failed verifier is never a cache hit.
 
 ## Serialization
 
-`CIRArtifact` serialization is canonical and endian-independent:
+The implemented binary format is versioned and endian-independent. Its header
+contains the cache key, followed by the CIR string, type, body, instruction,
+extra-data, import, and declaration-key tables:
 
 ```text
-header: magic "CORA CIR", schema, flags, endianness, section table
-section: source metadata + digest
-section: string table
-section: type table
-section: body table (params, fields, extra, roots, flags)
-section: instruction columns
-section: declaration keys
-section: diagnostics
-section: interface digest + manifest reference
+header: magic "CORACIR1", schema version, cache key
+payload: imports, strings, types, bodies, instruction columns, extra data,
+         declaration keys, source digest, revision and source counts
 ```
 
 Requirements:
 
 - no pointers, no host struct padding, no `std::string` ABI dependence;
-- strings are length-prefixed UTF-8 and interned by first appearance;
+- strings are length-prefixed and interned by first appearance;
 - integers are little-endian in the canonical stream;
-- the artifact digest is the SHA-256 of the canonical bytes;
-- deserialization rejects trailing bytes, unknown required sections, duplicate
-  indices, and out-of-range references;
+- the driver derives the cache key from the resolved project source inputs;
+- the reader validates the expected cache key and rejects trailing bytes;
 - a schema change bumps the CIR cache schema, invalidating old artifacts.
 
-`CIRArtifact` also stores human-readable dumps (`tokensDump`, `astDump`,
-`cirDump`, `airDump`, `cSource`) for `--emit` and debugging. Dumps are derived
-outputs and never affect the artifact's semantic digest.
+`Reader` and `Writer` only encode/decode CIR. Cache key derivation, paths and
+disk I/O belong to the driver. Text dumps and generated outputs are not stored
+in the CIR cache.
 
 ## Incremental reuse
 
@@ -270,12 +264,10 @@ treats it as a verifier failure, not as reuse.
 
 ## Cache
 
-Proposed `CIRInput` fields:
+The driver currently keys a whole resolved source set using:
 
 ```text
-frontend version, CIR schema, language edition, target cfg digest,
-module id, source digest, AST digest, frontend options,
-generated-input digests, C header interface digests
+frontend/cache schema version, each source path and source contents
 ```
 
 The artifact contains the CIR, interface digest (referencing the separately
@@ -295,8 +287,10 @@ cache probes.
 
 | File | Role | Status |
 | --- | --- | --- |
-| `include/cora/CIR/CIR.h` | CIR container, input, artifact | Present |
+| `include/cora/CIR/CIR.h` | CIR data structures | Present |
 | `include/cora/CIR/Inst.h` | Instructions, bodies, type refs | Present |
+| `include/cora/CIR/Reader.h` | Read binary CIR | Present |
+| `include/cora/CIR/Writer.h` | Write binary CIR | Present |
 | `include/cora/CIR/GenCir.h` | Lowering context and emit helpers | Present |
 | `include/cora/CIR/ResLoc.h` | Result location abstraction | Present |
 | `include/cora/CIR/Printer.h` | Debug printer | Present (skeleton) |

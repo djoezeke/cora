@@ -21,6 +21,7 @@ cora pkg fetch [--locked|--frozen|--offline]
 cora pkg tree
 cora pkg build [BUILD OPTIONS]
 cora build [BUILD OPTIONS]
+cora install [--prefix PATH]
 ```
 
 - `cora pkg init` creates a manifest and conventional source layout. It must
@@ -33,6 +34,9 @@ cora build [BUILD OPTIONS]
 - `cora pkg build` is a compatibility spelling for `cora build`; both call the
   same build planner and pipeline. Resolution, build-script evaluation,
   compilation, and linking remain independently testable stages.
+- `cora install` publishes verified build outputs under the selected
+  installation prefix; by default this is the target/profile output directory
+  under `.cora-build/`.
 - `--locked` requires the existing lockfile to be current and does not rewrite
   it. `--frozen` also disables network access. `--offline` permits cached and
   local sources only.
@@ -179,17 +183,20 @@ index formats.
 Initial usable sources:
 
 - `path`: a local package directory with `cora.toml`.
-- `git`: a repository pinned to an immutable commit.
-- `registry`: a named provider interface, initially backed only by configured
-  local registries or vendored/cache content.
+- `git`: a repository pinned to an immutable commit. A branch or tag may be
+  used to discover the revision when resolving, but `cora.lock` records the
+  resulting commit and fetches use that immutable revision.
 
-The future central registry plugs into the `registry` provider. Its endpoint,
-index protocol, archive transport, authentication, and signing policy are
-configuration/provider concerns, not manifest syntax. A registry index supplies
-version metadata and archive digests; downloads are immutable and digest
-verified. `cora pkg add NAME` remains stable as the default registry is added.
-If registry metadata is unavailable, commands fail clearly; they never fall
-back to an unrelated source.
+Local path and pinned-git sources are the initial supported fetch sources.
+
+The resolver talks to a source-provider interface, not directly to Git or
+registry protocols. A future named `registry` provider can supply version
+metadata and immutable archives with verified digests; its endpoint, index
+protocol, transport, authentication, and signing policy are provider
+configuration, not manifest syntax. No central registry is assumed to exist
+today. A registry request without a configured provider fails clearly and
+never falls back to an unrelated source; `cora pkg add NAME` can use a default
+registry once one is configured.
 
 The cache and `vendor/` are not registries of record. `vendor/` is an explicit,
 checksum-verified mirror for offline/reproducible builds. It is generated only

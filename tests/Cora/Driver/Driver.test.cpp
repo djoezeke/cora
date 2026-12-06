@@ -116,6 +116,56 @@ TEST_CASE("driver builds a project and emits C and LLVM IR",
     REQUIRE(ll_content.str().find("define i32 @main()") != std::string::npos);
     REQUIRE(ll_content.str().find("call i32 @add(i32 3, i32 2)") !=
             std::string::npos);
+    REQUIRE(fs::is_directory(project.root / ".cora-cache" / "c"));
+
+    std::ostringstream cached_out;
+    std::ostringstream cached_err;
+    const int cached_result = runDriver(
+        {"--verbose", "--emit", "cir", project.root.string()},
+        cached_out, cached_err);
+    INFO("cached stderr: " << cached_err.str());
+    REQUIRE(cached_result == 0);
+    REQUIRE(cached_err.str().empty());
+    REQUIRE(cached_out.str().find("CIR cache hit:") != std::string::npos);
+
+    const fs::path cache_path =
+        fs::directory_iterator(project.root / ".cora-cache" / "c")->path();
+    writeFile(cache_path, "invalid CIR cache");
+
+    std::ostringstream regenerated_out;
+    std::ostringstream regenerated_err;
+    const int regenerated_result = runDriver(
+        {"--verbose", "--emit", "cir", project.root.string()},
+        regenerated_out, regenerated_err);
+    INFO("regeneration stderr: " << regenerated_err.str());
+    REQUIRE(regenerated_result == 0);
+    REQUIRE(regenerated_out.str().find("CIR cache miss:") !=
+            std::string::npos);
+
+    std::ostringstream verified_out;
+    std::ostringstream verified_err;
+    const int verified_result = runDriver(
+        {"--verbose", "--emit", "cir", project.root.string()},
+        verified_out, verified_err);
+    INFO("verified cache stderr: " << verified_err.str());
+    REQUIRE(verified_result == 0);
+    REQUIRE(verified_out.str().find("CIR cache hit:") !=
+            std::string::npos);
+}
+
+TEST_CASE("driver does not generate CIR cache for parse errors",
+          "[driver][cache]")
+{
+    TemporaryProject project;
+    writeFile(project.root / "src" / "main.cora",
+              "pub func main( -> u32 { return 0; }\n");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int result =
+        runDriver({"--emit", "cir", project.root.string()}, out, err);
+    REQUIRE(result != 0);
+    REQUIRE_FALSE(fs::exists(project.root / ".cora-cache" / "c"));
 }
 
 TEST_CASE("driver emits a companion C header on request",

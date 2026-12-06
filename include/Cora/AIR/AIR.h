@@ -41,8 +41,6 @@ namespace cora::air
     /// ownership so cached CIR can be lowered repeatedly.
     struct AIRModule
     {
-        core::Digest input{};
-        std::string moduleId;
         std::vector<AIRInstruction> instructions;
         std::vector<AIRFunction> functions;
         std::vector<std::string> errors;
@@ -52,7 +50,6 @@ namespace cora::air
     class SemanticAnalyzer final
     {
     public:
-        [[nodiscard]] AIRModule analyze(const cir::CIRArtifact &artifact) const;
         [[nodiscard]] AIRModule analyze(const cir::CIR &module) const;
     };
 

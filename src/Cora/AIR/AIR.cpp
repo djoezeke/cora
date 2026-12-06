@@ -5,14 +5,6 @@
 
 namespace cora::air
 {
-    AIRModule SemanticAnalyzer::analyze(const cir::CIRArtifact &artifact) const
-    {
-        AIRModule result = analyze(artifact.cir);
-        result.input = artifact.key;
-        result.moduleId = artifact.input.moduleId;
-        return result;
-    }
-
     AIRModule SemanticAnalyzer::analyze(const cir::CIR &module) const
     {
         AIRModule result;
@@ -63,7 +55,8 @@ namespace cora::air
 
         module.instructions.erase(
             std::unique(module.instructions.begin(), module.instructions.end(),
-                        [](const AIRInstruction &left, const AIRInstruction &right) {
+                        [](const AIRInstruction &left, const AIRInstruction &right)
+                        {
                             return left.tag == right.tag && left.a == right.a &&
                                    left.b == right.b && left.c == right.c;
                         }),

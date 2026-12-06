@@ -245,7 +245,11 @@ Package archive rules:
 
 Install rules:
 
-- `cora install --prefix` copies or links from the verified output tree;
+- the default installation prefix is
+  `.cora-build/<target-triple>/<profile>/`, containing `bin/`, `lib/`, and
+  `include/` (plus target-specific output components);
+- `cora install --prefix PATH` selects a different prefix and copies or links
+  from the verified output tree;
 - install paths are computed from `install_component`, never from absolute
   source paths;
 - shared-library search paths are relative or explicitly recorded;

@@ -77,7 +77,7 @@ Why this split:
                  | AST
                  v
   +-----------------------------+
-  | S04 Lower to CIR            |-------> CIRArtifact (untyped bodies + interface)
+  | S04 Lower to CIR            |-------> CIR (untyped bodies and tables)
   +--------------+--------------+
                  | CIR
                  v
@@ -141,7 +141,7 @@ dependent. S12 forks by codegen unit; S13 forks by link unit.
 | S01 | Source discovery | `BuildPlan`, packages, imports | `SourceSnapshot`, `ModuleGraph` | `source` | file / module | file path + cfg |
 | S02 | Lex | source bytes | `TokenArtifact` | `tokens` | source file | independent |
 | S03 | Parse | tokens | `AstArtifact` | `ast` | source file, declaration ranges | independent |
-| S04 | CIR lowering | AST | `CIRArtifact` | `cir` | declaration | cfg only |
+| S04 | CIR lowering | AST | `CIR` | `cir` | declaration | cfg only |
 | S05 | Name/type/layout | CIR + dependency interfaces | `SemanticUnit` | `sema` | module + declaration | data model + ABI |
 | S06 | Comptime | CIR/AIR const expressions | `ConstArtifact` | `comptime` | const query | data model |
 | S07 | Monomorphization | generic item + instance args | `InstanceArtifact` | `mono` | generic instance | data model + ABI |

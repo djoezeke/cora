@@ -1,9 +1,11 @@
 #ifndef CORA_SUPPORT_MULTIARRAYLIST_H
 #define CORA_SUPPORT_MULTIARRAYLIST_H
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -46,6 +48,9 @@ namespace cora
                                  std::make_index_sequence<
                                      std::tuple_size<TiedFields>::value>{}));
 
+        static_assert(std::tuple_size<TiedFields>::value != 0,
+                      "MultiArrayList requires at least one field");
+
     public:
         using ValueType = Struct;
         using AllocatorType = Allocator;
@@ -62,7 +67,7 @@ namespace cora
             }
 
             template <Field Column>
-            const auto &item(std::size_t index) const noexcept
+            decltype(auto) item(std::size_t index) const noexcept
             {
                 return list->template item<Column>(index);
             }
@@ -107,7 +112,9 @@ namespace cora
 
         [[nodiscard]] std::size_t capacity() const noexcept
         {
-            return std::get<0>(columns_).capacity();
+            return minimumCapacity(
+                std::make_index_sequence<
+                    std::tuple_size<Columns>::value>{});
         }
 
         [[nodiscard]] bool empty() const noexcept { return size() == 0; }
@@ -123,7 +130,10 @@ namespace cora
         void ensureTotalCapacity(std::size_t capacity) { reserve(capacity); }
         void ensure_unused_capacity(std::size_t additional)
         {
-            reserve(size() + additional);
+            const std::size_t current_size = size();
+            if (additional > static_cast<std::size_t>(-1) - current_size)
+                throw std::length_error("MultiArrayList capacity overflow");
+            reserve(current_size + additional);
         }
         void ensureUnusedCapacity(std::size_t additional)
         {
@@ -194,7 +204,10 @@ namespace cora
             const std::size_t last = size() - 1;
             if (index != last)
             {
-                set(index, (*this)[last]);
+                swapRemoveColumns(
+                    index, last,
+                    std::make_index_sequence<
+                        std::tuple_size<Columns>::value>{});
             }
             popColumns(std::make_index_sequence<
                        std::tuple_size<Columns>::value>{});
@@ -249,13 +262,13 @@ namespace cora
         }
 
         template <Field Column>
-        auto &item(std::size_t index) noexcept
+        decltype(auto) item(std::size_t index) noexcept
         {
             return items<Column>()[index];
         }
 
         template <Field Column>
-        const auto &item(std::size_t index) const noexcept
+        decltype(auto) item(std::size_t index) const noexcept
         {
             return items<Column>()[index];
         }
@@ -302,12 +315,18 @@ namespace cora
             ([&]
              {
                  auto &column = std::get<Indices>(columns_);
-                 for (std::size_t current = index + 1; current < column.size();
-                      ++current)
-                 {
-                     column[current - 1] = std::move(column[current]);
-                 }
-                 column.pop_back(); }(),
+                 column.erase(column.begin() +
+                              static_cast<typename std::remove_reference_t<
+                                  decltype(column)>::difference_type>(index)); }(),
+             ...);
+        }
+
+        template <std::size_t... Indices>
+        void swapRemoveColumns(std::size_t index, std::size_t last,
+                               std::index_sequence<Indices...>)
+        {
+            ((std::get<Indices>(columns_)[index] =
+                  std::move(std::get<Indices>(columns_)[last])),
              ...);
         }
 
@@ -315,9 +334,20 @@ namespace cora
         void appendColumns(Struct &&value, std::index_sequence<Indices...>)
         {
             auto fields = Traits::tie(value);
-            (std::get<Indices>(columns_).push_back(
-                 std::move(std::get<Indices>(fields))),
-             ...);
+            const std::size_t previous_size = size();
+            try
+            {
+                (std::get<Indices>(columns_).push_back(
+                     std::move(std::get<Indices>(fields))),
+                 ...);
+            }
+            catch (...)
+            {
+                rollbackAppend(previous_size,
+                               std::make_index_sequence<
+                                   std::tuple_size<Columns>::value>{});
+                throw;
+            }
         }
 
         template <std::size_t... Indices>
@@ -341,14 +371,39 @@ namespace cora
         auto getColumns(std::size_t index,
                         std::index_sequence<Indices...>) noexcept
         {
-            return std::tie(std::get<Indices>(columns_)[index]...);
+            return std::tuple<decltype(std::get<Indices>(columns_)[index])...>(
+                std::get<Indices>(columns_)[index]...);
         }
 
         template <std::size_t... Indices>
         auto getColumns(std::size_t index,
                         std::index_sequence<Indices...>) const noexcept
         {
-            return std::tie(std::get<Indices>(columns_)[index]...);
+            return std::tuple<decltype(std::get<Indices>(columns_)[index])...>(
+                std::get<Indices>(columns_)[index]...);
+        }
+
+        template <std::size_t... Indices>
+        [[nodiscard]] std::size_t minimumCapacity(
+            std::index_sequence<Indices...>) const noexcept
+        {
+            std::size_t result = static_cast<std::size_t>(-1);
+            ((result = std::min(result,
+                                std::get<Indices>(columns_).capacity())),
+             ...);
+            return result;
+        }
+
+        template <std::size_t... Indices>
+        void rollbackAppend(std::size_t previous_size,
+                            std::index_sequence<Indices...>) noexcept
+        {
+            ([&]
+             {
+                 auto &column = std::get<Indices>(columns_);
+                 if (column.size() > previous_size)
+                     column.pop_back(); }(),
+             ...);
         }
 
         Allocator allocator_{};
