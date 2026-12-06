@@ -14,6 +14,7 @@
 #include <Cora/Sema/BorrowChecker.h>
 #include <Cora/Sema/NameResolver.h>
 #include <Cora/Sema/SymbolTable.h>
+#include <Cora/Support/ContentAddressedStorage.h>
 #include <Cora/Support/ImportSyntax.h>
 #include <Cora/Support/SHA256.h>
 #include <Cora/Support/SourceManager.h>
@@ -25,6 +26,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -80,11 +82,13 @@ namespace cora::driver
             bool verbose = false;
             bool version = false;
             bool emit_header = false;
+            bool cache_enabled = true;
             std::vector<std::string> paths;
             std::vector<std::string> emits;
             std::optional<fs::path> output;
             std::optional<fs::path> out_dir;
             std::optional<fs::path> manifest;
+            std::optional<fs::path> cache_dir;
         };
 
         struct ParsedFile
@@ -605,96 +609,6 @@ namespace cora::driver
             if (!file)
             {
                 error = "failed while writing output: " + path.string();
-                return false;
-            }
-            return true;
-        }
-
-        [[nodiscard]] std::optional<std::vector<std::uint8_t>> readBinaryFile(
-            const fs::path &path, std::string &error)
-        {
-            std::ifstream file(path, std::ios::binary | std::ios::ate);
-            if (!file)
-            {
-                std::error_code code;
-                if (fs::exists(path, code))
-                    error = "unable to open CIR cache artifact: " +
-                            path.string();
-                else if (code)
-                    error = "unable to inspect CIR cache artifact: " +
-                            code.message();
-                return std::nullopt;
-            }
-            const std::streampos end = file.tellg();
-            if (end < 0)
-            {
-                error = "unable to determine cache artifact size: " +
-                        path.string();
-                return std::nullopt;
-            }
-            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
-            file.seekg(0);
-            if (!bytes.empty())
-                file.read(reinterpret_cast<char *>(bytes.data()),
-                          static_cast<std::streamsize>(bytes.size()));
-            if (!file)
-            {
-                error = "unable to read cache artifact: " + path.string();
-                return std::nullopt;
-            }
-            return bytes;
-        }
-
-        [[nodiscard]] bool writeBinaryFile(const fs::path &path,
-                                           const std::vector<std::uint8_t> &bytes,
-                                           std::string &error)
-        {
-            std::error_code code;
-            fs::create_directories(path.parent_path(), code);
-            if (code)
-            {
-                error = "unable to create CIR cache directory: " +
-                        code.message();
-                return false;
-            }
-
-            const auto stamp = std::chrono::steady_clock::now()
-                                   .time_since_epoch()
-                                   .count();
-            fs::path temporary = path;
-            temporary += ".tmp-" + std::to_string(stamp);
-            {
-                std::ofstream file(temporary, std::ios::binary);
-                if (!file)
-                {
-                    error = "unable to create CIR cache artifact: " +
-                            temporary.string();
-                    return false;
-                }
-                if (!bytes.empty())
-                    file.write(reinterpret_cast<const char *>(bytes.data()),
-                               static_cast<std::streamsize>(bytes.size()));
-                if (!file)
-                {
-                    error = "unable to write CIR cache artifact: " +
-                            temporary.string();
-                    file.close();
-                    fs::remove(temporary, code);
-                    return false;
-                }
-            }
-
-            fs::rename(temporary, path, code);
-            if (code)
-            {
-                if (fs::is_regular_file(path))
-                {
-                    fs::remove(temporary, code);
-                    return true;
-                }
-                error = "unable to publish CIR cache artifact: " +
-                        code.message();
-                fs::remove(temporary, code);
                 return false;
             }
             return true;
@@ -1406,6 +1320,12 @@ namespace cora::driver
         parser.add_argument("--manifest")
             .metavar("PATH")
             .help("use an explicit cora.toml manifest");
+        parser.add_argument("--cache-dir")
+            .metavar("DIR")
+            .help("store reusable compiler artifacts in DIR");
+        parser.add_argument("--no-cache")
+            .action("store_true")
+            .help("do not read or write compiler cache artifacts");
         parser.add_argument("--no-manifest")
             .action("store_true")
             .help("ignore cora.toml and compile the given source files directly");
@@ -1454,6 +1374,10 @@ namespace cora::driver
             options.out_dir = fs::path(parsed->get<std::string>("out_dir"));
         if (parsed->provided("manifest"))
             options.manifest = fs::path(parsed->get<std::string>("manifest"));
+        if (parsed->provided("cache_dir"))
+            options.cache_dir = fs::path(parsed->get<std::string>("cache_dir"));
+        options.cache_enabled =
+            !parsed->provided("no_cache") || !parsed->get<bool>("no_cache");
         const bool no_manifest =
             parsed->provided("no_manifest") && parsed->get<bool>("no_manifest");
         if (parsed->has("paths"))
@@ -1626,12 +1550,32 @@ namespace cora::driver
             source_hasher.update(std::string_view("\0", 1));
         }
         const core::Digest cir_key = source_hasher.finalize();
-        const fs::path cir_cache_path =
-            project_root / ".cora-cache" / "c" / (cir_key.hex() + ".cir");
+        fs::path cache_root = project_root / ".cora-cache";
+        if (options.cache_dir)
+            cache_root = normalize(*options.cache_dir);
+        else if (const char *cache_dir = std::getenv("CORA_CACHE_DIR"))
+        {
+            if (*cache_dir != '\0')
+                cache_root = normalize(fs::path(cache_dir));
+        }
+        cache::ContentAddressedStorage cir_cache(
+            cache_root, options.cache_enabled ? cache::CachePolicy::Enabled
+                                              : cache::CachePolicy::Disabled);
+        const fs::path cir_cache_path = cir_cache.pathFor(
+            cache::CacheNamespace::CIR, cir_key, "cir", ".cir");
 
         Compilation compilation;
         std::string cache_error;
-        const auto cached_bytes = readBinaryFile(cir_cache_path, cache_error);
+        const auto cache_lookup =
+            options.cache_enabled
+                ? cir_cache.lookup(cache::CacheNamespace::CIR, cir_key, "cir",
+                                   ".cir")
+                : cache::CacheLookup{};
+        if (options.cache_enabled && !cache_lookup.hit)
+            cache_error = cache_lookup.reason;
+        const auto cached_bytes =
+            cache_lookup.hit ? cir_cache.read(cache_lookup.path, &cache_error)
+                             : std::nullopt;
         const auto cached_cir =
             cached_bytes
                 ? cir::Reader::read(*cached_bytes, cir_key, &cache_error)
@@ -1645,7 +1589,8 @@ namespace cora::driver
         else
         {
             if (options.verbose)
-                out << "CIR cache miss";
+                out << (options.cache_enabled ? "CIR cache miss"
+                                              : "CIR cache disabled");
             if (options.verbose && !cache_error.empty())
                 out << ": " << cache_error;
             if (options.verbose)
@@ -1657,23 +1602,16 @@ namespace cora::driver
             printDumpErrors(err, compilation);
             return 1;
         }
-        if (!cached_cir)
+        if (!cached_cir && options.cache_enabled)
         {
-            if (cached_bytes)
-            {
-                std::error_code remove_error;
-                fs::remove(cir_cache_path, remove_error);
-                if (remove_error)
-                    err << "cora: warning: unable to remove invalid CIR cache "
-                        << cir_cache_path.string() << ": "
-                        << remove_error.message() << '\n';
-            }
             const std::vector<std::uint8_t> bytes =
                 cir::Writer::write(compilation.lowered.cir, cir_key);
-            std::string write_error;
-            if (!writeBinaryFile(cir_cache_path, bytes, write_error))
-                err << "cora: warning: unable to write CIR cache: " << write_error
-                    << '\n';
+            const auto write_result =
+                cir_cache.put(cache::CacheNamespace::CIR, cir_key, "cir",
+                              ".cir", bytes);
+            if (!write_result.published)
+                err << "cora: warning: unable to write CIR cache: "
+                    << write_result.error << '\n';
         }
 
         sema::SymbolTable symbols;

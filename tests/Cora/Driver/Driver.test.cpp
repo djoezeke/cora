@@ -128,8 +128,17 @@ TEST_CASE("driver builds a project and emits C and LLVM IR",
     REQUIRE(cached_err.str().empty());
     REQUIRE(cached_out.str().find("CIR cache hit:") != std::string::npos);
 
-    const fs::path cache_path =
-        fs::directory_iterator(project.root / ".cora-cache" / "c")->path();
+    fs::path cache_path;
+    for (const fs::directory_entry &entry :
+         fs::recursive_directory_iterator(project.root / ".cora-cache" / "c"))
+    {
+        if (entry.is_regular_file() && entry.path().extension() == ".cir")
+        {
+            cache_path = entry.path();
+            break;
+        }
+    }
+    REQUIRE_FALSE(cache_path.empty());
     writeFile(cache_path, "invalid CIR cache");
 
     std::ostringstream regenerated_out;
@@ -166,6 +175,36 @@ TEST_CASE("driver does not generate CIR cache for parse errors",
         runDriver({"--emit", "cir", project.root.string()}, out, err);
     REQUIRE(result != 0);
     REQUIRE_FALSE(fs::exists(project.root / ".cora-cache" / "c"));
+}
+
+TEST_CASE("driver can disable its compiler cache", "[driver][cache]")
+{
+    TemporaryProject project;
+    std::ostringstream out;
+    std::ostringstream err;
+
+    const int result = runDriver(
+        {"--no-cache", "--emit", "cir", project.root.string()}, out, err);
+    INFO("stderr: " << err.str());
+    REQUIRE(result == 0);
+    REQUIRE_FALSE(fs::exists(project.root / ".cora-cache"));
+}
+
+TEST_CASE("driver can relocate its compiler cache", "[driver][cache]")
+{
+    TemporaryProject project;
+    const fs::path cache_dir = project.root / "shared-cache";
+    std::ostringstream out;
+    std::ostringstream err;
+
+    const int result = runDriver(
+        {"--cache-dir", cache_dir.string(), "--emit", "cir",
+         project.root.string()},
+        out, err);
+    INFO("stderr: " << err.str());
+    REQUIRE(result == 0);
+    REQUIRE(fs::is_directory(cache_dir / "c"));
+    REQUIRE_FALSE(fs::exists(project.root / ".cora-cache"));
 }
 
 TEST_CASE("driver emits a companion C header on request",

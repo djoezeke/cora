@@ -1,10 +1,10 @@
 # Content-addressed cache
 
-> Status: **Partial**. The driver owns CIR cache keying, paths, and disk I/O;
-> `ContentAddressedStorage`, `ObjectCache`, `CacheKey`, `Digest`, and the
-> `CacheNamespace`/`CachePolicy` vocabulary also exist.
-> The action cache, artifact manifests, generalized stage cache, remote cache,
-> GC, and corruption quarantine are target design.
+> Status: **Partial**. The driver computes CIR cache keys and uses
+> `ContentAddressedStorage` for verified reads and atomic writes. General
+> stage/action caching, object-file reuse, artifact manifests beyond the
+> current cache record, remote cache, GC, and corruption quarantine remain
+> target design.
 
 The cache is the mechanism that makes Cora's edit-compile loop fast without
 making correctness optional. Every stage is content-addressed, every artifact is
@@ -295,6 +295,7 @@ CLI:
 ```text
 --cache=on|off|readonly|populate
 --cache-dir PATH                 # default: <workspace>/.cora-cache
+--no-cache                       # alias for --cache=off
 --build-dir PATH                 # default: <workspace>/.cora-build
 --cache-verify=fast|full
 --cache-remote URL

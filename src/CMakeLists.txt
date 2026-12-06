@@ -103,6 +103,7 @@ set(CORA_LIBRARY_SOURCES
     Cora/CIR/CIR.cpp
     Cora/CodeGen/CBackend.cpp
     Cora/CodeGen/LLVMBackend.cpp
+    Cora/Cache/ContentAddressedStorage.cpp
     Cora/Core/Digest.cpp
     Cora/Core/SHA256.cpp
     Cora/Driver/Driver.cpp

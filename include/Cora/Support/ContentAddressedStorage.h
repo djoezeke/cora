@@ -61,6 +61,9 @@ namespace cora::cache
         [[nodiscard]] std::filesystem::path temporaryPath() const;
         [[nodiscard]] CacheWrite publishFile(const std::filesystem::path &destination,
                                               const std::filesystem::path &source);
+        [[nodiscard]] CacheWrite publishManifest(
+            const cora::core::Digest &key, std::string_view label,
+            const cora::core::Digest &contentDigest);
         std::filesystem::path root_;
         CachePolicy policy_;
     };

@@ -17,6 +17,24 @@ namespace cora::cache
         {
             return std::isalnum(character) != 0 || character == '-' || character == '_' || character == '.';
         }
+
+        std::string safeExtension(std::string_view extension)
+        {
+            std::string result;
+            result.reserve(extension.size());
+            for (const unsigned char character : extension)
+            {
+                result.push_back(isSafeLabelCharacter(character)
+                                     ? static_cast<char>(character)
+                                     : '_');
+            }
+            return result;
+        }
+
+        cora::core::Digest digestOf(const std::vector<std::uint8_t> &bytes)
+        {
+            return cora::crypto::SHA256::hash(bytes.data(), bytes.size());
+        }
     } // namespace
 
     ContentAddressedStorage::ContentAddressedStorage(std::filesystem::path root,
@@ -51,7 +69,7 @@ namespace cora::cache
                                                             std::string_view extension) const
     {
         return root_ / namespaceName(name) / key.hex() /
-               (safeLabel(label) + std::string(extension));
+               (safeLabel(label) + safeExtension(extension));
     }
 
     std::filesystem::path ContentAddressedStorage::manifestPath(
@@ -93,16 +111,18 @@ namespace cora::cache
             const auto bytes = read(result.path, &result.reason);
             if (!bytes)
                 return result;
-            result.contentDigest = cora::crypto::SHA256::hash(
-                std::string_view(reinterpret_cast<const char *>(bytes->data()), bytes->size()));
+            result.contentDigest = digestOf(*bytes);
             const auto manifestBytes = read(manifest, &result.reason);
             if (!manifestBytes)
                 return result;
             const std::string manifestText(manifestBytes->begin(), manifestBytes->end());
-            const std::string expected = "content=" + result.contentDigest.hex();
-            if (manifestText.find(expected) == std::string::npos)
+            const std::string expected =
+                "key=" + key.hex() + "\ncontent=" +
+                result.contentDigest.hex() + "\nlabel=" +
+                safeLabel(label) + "\n";
+            if (manifestText != expected)
             {
-                result.reason = "cache miss: manifest content hash mismatch";
+                result.reason = "cache miss: invalid artifact manifest";
                 return result;
             }
         }
@@ -134,7 +154,7 @@ namespace cora::cache
         input.seekg(0);
         if (!bytes.empty())
             input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!input && !input.eof())
+        if (input.gcount() != static_cast<std::streamsize>(bytes.size()))
         {
             if (error)
                 *error = "unable to read cache artifact " + path.string();
@@ -175,6 +195,14 @@ namespace cora::cache
             result.published = !error;
             if (error)
                 result.error = "unable to inspect existing cache artifact: " + error.message();
+            else
+                std::filesystem::remove(source, error);
+            if (error)
+            {
+                result.published = false;
+                result.error = "unable to remove redundant cache temporary file: " +
+                               error.message();
+            }
             return result;
         }
 
@@ -183,9 +211,18 @@ namespace cora::cache
         {
             // Another worker may have won the race between exists() and
             // rename().  The destination remains the authoritative artifact.
-            if (std::filesystem::exists(destination))
+            std::error_code existsError;
+            if (std::filesystem::exists(destination, existsError))
             {
-                std::filesystem::remove(source);
+                std::error_code removeError;
+                std::filesystem::remove(source, removeError);
+                if (removeError)
+                {
+                    result.error =
+                        "unable to remove redundant cache temporary file: " +
+                        removeError.message();
+                    return result;
+                }
                 result.published = true;
                 return result;
             }
@@ -212,51 +249,132 @@ namespace cora::cache
             return result;
         }
 
-        const std::filesystem::path temporary = temporaryPath();
         std::error_code error;
-        std::filesystem::create_directories(temporary.parent_path(), error);
-        if (error)
+        bool artifactExists = std::filesystem::is_regular_file(result.path, error);
+        if (error && error != std::errc::no_such_file_or_directory)
         {
-            result.error = "unable to create cache temporary directory: " + error.message();
+            result.error = "unable to inspect cache artifact: " + error.message();
             return result;
         }
+        error.clear();
 
+        const cora::core::Digest contentDigest = digestOf(bytes);
+        if (artifactExists)
         {
-            std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-            if (!output)
+            std::string readError;
+            const auto existing = read(result.path, &readError);
+            if (!existing)
             {
-                result.error = "unable to create cache temporary file";
+                result.error = readError;
                 return result;
             }
-            if (!bytes.empty())
-                output.write(reinterpret_cast<const char *>(bytes.data()),
-                             static_cast<std::streamsize>(bytes.size()));
-            output.flush();
-            if (!output)
+            if (digestOf(*existing) != contentDigest)
             {
-                result.error = "unable to write cache temporary file";
-                std::filesystem::remove(temporary);
+                if (name != CacheNamespace::Manifest)
+                {
+                    std::string manifestError;
+                    const auto existingManifest =
+                        read(manifestPath(key, label), &manifestError);
+                    const std::string expectedExistingManifest =
+                        "key=" + key.hex() + "\ncontent=" +
+                        digestOf(*existing).hex() + "\nlabel=" +
+                        safeLabel(label) + "\n";
+                    const bool existingIsVerified =
+                        existingManifest &&
+                        std::string(existingManifest->begin(),
+                                    existingManifest->end()) ==
+                            expectedExistingManifest;
+                    if (existingIsVerified)
+                    {
+                        result.error =
+                            "cache key collision: existing artifact has different content";
+                        return result;
+                    }
+                }
+                std::filesystem::remove(result.path, error);
+                if (error)
+                {
+                    result.error = "unable to replace invalid cache artifact: " +
+                                   error.message();
+                    return result;
+                }
+                artifactExists = false;
+            }
+        }
+
+        if (!artifactExists)
+        {
+            const std::filesystem::path temporary = temporaryPath();
+            std::filesystem::create_directories(temporary.parent_path(), error);
+            if (error)
+            {
+                result.error = "unable to create cache temporary directory: " +
+                               error.message();
+                return result;
+            }
+            {
+                std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+                if (!output)
+                {
+                    result.error = "unable to create cache temporary file";
+                    return result;
+                }
+                if (!bytes.empty())
+                    output.write(reinterpret_cast<const char *>(bytes.data()),
+                                 static_cast<std::streamsize>(bytes.size()));
+                output.flush();
+                if (!output)
+                {
+                    result.error = "unable to write cache temporary file";
+                    output.close();
+                    std::filesystem::remove(temporary, error);
+                    return result;
+                }
+            }
+
+            result = publishFile(result.path, temporary);
+            if (!result.published)
+                return result;
+            std::string readError;
+            const auto published = read(result.path, &readError);
+            if (!published || digestOf(*published) != contentDigest)
+            {
+                result.published = false;
+                result.error =
+                    published
+                        ? "cache key collision: concurrent artifact has different content"
+                        : readError;
                 return result;
             }
         }
 
-        result = publishFile(result.path, temporary);
-        if (result.published && name != CacheNamespace::Manifest)
+        result.published = true;
+        result.path = pathFor(name, key, label, extension);
+        if (name != CacheNamespace::Manifest)
         {
-            const auto digest = cora::crypto::SHA256::hash(
-                std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
-            const std::string manifest = "key=" + key.hex() + "\ncontent=" + digest.hex() +
-                                         "\nlabel=" + safeLabel(label) + "\n";
-            const std::vector<std::uint8_t> manifestBytes(manifest.begin(), manifest.end());
-            const auto manifestWrite = put(CacheNamespace::Manifest, key, label,
-                                           ".manifest", manifestBytes);
+            const auto manifestWrite =
+                publishManifest(key, label, contentDigest);
             if (!manifestWrite.published)
             {
                 result.published = false;
-                result.error = "unable to publish cache manifest: " + manifestWrite.error;
+                result.error = "unable to publish cache manifest: " +
+                               manifestWrite.error;
             }
         }
         return result;
+    }
+
+    CacheWrite ContentAddressedStorage::publishManifest(
+        const cora::core::Digest &key, std::string_view label,
+        const cora::core::Digest &contentDigest)
+    {
+        const std::string manifest =
+            "key=" + key.hex() + "\ncontent=" + contentDigest.hex() +
+            "\nlabel=" + safeLabel(label) + "\n";
+        const std::vector<std::uint8_t> manifestBytes(manifest.begin(),
+                                                      manifest.end());
+        return put(CacheNamespace::Manifest, key, label, ".manifest",
+                   manifestBytes);
     }
 
     CacheWrite ContentAddressedStorage::putFile(CacheNamespace name,
@@ -273,58 +391,14 @@ namespace cora::cache
             return result;
         }
 
-        const std::filesystem::path temporary = temporaryPath();
-        std::error_code error;
-        std::filesystem::create_directories(temporary.parent_path(), error);
-        if (error)
+        std::string readError;
+        const auto bytes = read(source, &readError);
+        if (!bytes)
         {
-            result.error = "unable to create cache temporary directory: " + error.message();
+            result.error = readError;
             return result;
         }
-
-        std::ifstream input(source, std::ios::binary);
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        if (!input || !output)
-        {
-            result.error = "unable to copy cache artifact";
-            std::filesystem::remove(temporary);
-            return result;
-        }
-        output << input.rdbuf();
-        output.flush();
-        if (!output)
-        {
-            result.error = "unable to write cache artifact";
-            std::filesystem::remove(temporary);
-            return result;
-        }
-        output.close();
-        input.close();
-        result = publishFile(result.path, temporary);
-        if (result.published && name != CacheNamespace::Manifest)
-        {
-            std::string error;
-            const auto bytes = read(result.path, &error);
-            if (!bytes)
-            {
-                result.published = false;
-                result.error = error;
-                return result;
-            }
-            const auto digest = cora::crypto::SHA256::hash(
-                std::string_view(reinterpret_cast<const char *>(bytes->data()), bytes->size()));
-            const std::string manifest = "key=" + key.hex() + "\ncontent=" + digest.hex() +
-                                         "\nlabel=" + safeLabel(label) + "\n";
-            const std::vector<std::uint8_t> manifestBytes(manifest.begin(), manifest.end());
-            const auto manifestWrite = put(CacheNamespace::Manifest, key, label,
-                                           ".manifest", manifestBytes);
-            if (!manifestWrite.published)
-            {
-                result.published = false;
-                result.error = "unable to publish cache manifest: " + manifestWrite.error;
-            }
-        }
-        return result;
+        return put(name, key, label, extension, *bytes);
     }
 
     std::vector<std::filesystem::path> ContentAddressedStorage::list(CacheNamespace name) const

@@ -221,6 +221,14 @@ endif()
 
 add_test(NAME CoraDriverTests COMMAND CoraDriverTests)
 
+add_executable(CoraCacheTests
+    Cora/Cache/ContentAddressedStorage.test.cpp
+)
+target_include_directories(CoraCacheTests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(CoraCacheTests PRIVATE Cora Catch2::Catch2WithMain)
+target_compile_features(CoraCacheTests PRIVATE cxx_std_17)
+add_test(NAME CoraCacheTests COMMAND CoraCacheTests)
+
 add_executable(CoraSemaTests
     Cora/Sema/Sema.test.cpp
 )
@@ -239,7 +247,8 @@ add_test(NAME CoraCodeGenTests COMMAND CoraCodeGenTests)
 
 foreach(CORA_TEST_TARGET
         CoraCoreTests CoraDiagTests CoraLexerTests CoraParserTests
-        CoraFrontendTests CoraDriverTests CoraSemaTests CoraCodeGenTests)
+        CoraFrontendTests CoraDriverTests CoraCacheTests CoraSemaTests
+        CoraCodeGenTests)
     set_target_properties(${CORA_TEST_TARGET} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin"
     )
