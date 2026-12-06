@@ -23,7 +23,7 @@
             ]
         },
         {
-            "label": "CTest: Run Catch2 Tests",
+            "label": "CMake: Test",
             "type": "shell",
             "command": "ctest --test-dir build --output-on-failure",
             "dependsOn": [
