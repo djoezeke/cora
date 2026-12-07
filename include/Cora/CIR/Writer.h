@@ -3,14 +3,14 @@
 
 #include <Cora/CIR/CIR.h>
 
-#include <cstdint>
-#include <vector>
+#include <ostream>
 
 namespace cora::cir
 {
-    class Writer final
-    {
-    };
+    class Writer {
+public:
+    static void write(const CIR& cir, std::ostream& os);
+};
 
 } // namespace cora::cir
 

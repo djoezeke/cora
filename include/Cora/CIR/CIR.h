@@ -1,149 +1,230 @@
-/**
- * @file CIR.h
- *
- * Cora Intermediate Representation.
- */
+// ============================================================================
+// Cora CIR — Compiler Intermediate Representation
+// ============================================================================
+// Redesigned to mirror Zig's ZIR:
+//   1. Structure-of-Arrays (SoA) instruction storage.
+//   2. Fixed 9-byte logical instructions (1B tag + 8B data).
+//   3. String interning via a flat `string_bytes` pool + 32-bit offsets.
+//   4. Lazy source tracking via `LazySrcLoc` in a sparse side-table.
+// ============================================================================
 #ifndef CORA_CIR_CIR_H
 #define CORA_CIR_CIR_H
 
 #include <cstdint>
-#include <iosfwd>
-#include <string>
+#include <cstddef>
+#include <cstring>
 #include <vector>
+#include <string_view>
+#include <string>
+#include <unordered_map>
+#include <optional>
+#include <cassert>
+#include <initializer_list>
 
 namespace cora::cir
 {
 
-        // Header metadata for serialization / caching
-struct Header {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t tags_len;
-    uint32_t data_len;
-    uint32_t string_len;
-    uint32_t extra_len;
+// ---------------------------------------------------------------------------
+// Forward declarations
+// ---------------------------------------------------------------------------
+class CIR;
+
+// ---------------------------------------------------------------------------
+// Instruction reference — a stable index into the SoA arrays.
+// ---------------------------------------------------------------------------
+struct InstRef {
+    uint32_t index = UINT32_MAX;
+
+    constexpr bool valid() const noexcept { return index != UINT32_MAX; }
+    constexpr explicit operator bool() const noexcept { return valid(); }
+    constexpr bool operator==(const InstRef& o) const noexcept { return index == o.index; }
+    constexpr bool operator!=(const InstRef& o) const noexcept { return index != o.index; }
+
+    static constexpr InstRef make(uint32_t i) noexcept { return InstRef{i}; }
+    static constexpr InstRef invalid() noexcept { return InstRef{}; }
 };
 
-#pragma pack(push, 1)
+// ---------------------------------------------------------------------------
+// Instruction tag + payload (Zig ZIR: 1-byte tag + 8-byte data)
+// ---------------------------------------------------------------------------
+struct Inst {
+    enum class Tag : uint8_t {
+        // ---- constants ----
+        int_literal,
+        float_literal,
+        string_literal,
 
-            struct Inst
-        {
+        // ---- arithmetic / logic ----
+        add,
+        sub,
+        mul,
+        div,
+        mod,
+        bit_and,
+        bit_or,
+        bit_xor,
+        shl,
+        shr,
+        eq,
+        neq,
+        lt,
+        lte,
+        gt,
+        gte,
 
-            using Data = std::uint64_t;
+        // ---- control flow ----
+        block,
+        loop,
+        br,
+        condbr,
+        ret,
+        call,
 
-/**
- * @brief A 32-bit reference: sentinel or instruction index.
- * Values:
- *           0     = none
- *          1..15  = static sentinels (zero, one, unreachable, void, …)
- *          >=16   = from_index(idx) → points at instruction idx
- */
-    enum class Ref : std::uint32_t{
-        none = 0,
-        zero = 1,
-        one  = 2,
-        unreachable_value = 3,
-        void_value = 4,
-        static_len = 16,
-        index_base = static_len,
+        // ---- misc ----
+        param,
+        cast,
+
+        // ---- sentinel ----
+        invalid,
     };
 
-    enum class Tag : std::uint16_t
-    {
-    invalid = 0,
+    using Data = uint64_t; // 8 bytes exactly, matching ZIR's `Data`
 
-    // Declarations
-    declaration,
-    param,
-    struct_decl,
-    enum_decl,
-    func_decl,
+    static const char* tag_name(Tag tag) noexcept;
+};
 
-    // Blocks / control flow
-    block,
-    loop,
-    br,
-    condbr,
-    ret,
+// ---------------------------------------------------------------------------
+// Source-location tracking (mirrors Zig's LazySrcLoc / SrcLoc)
+// ---------------------------------------------------------------------------
 
-    // Memory
-    alloc,
-    load,
-    store,
+// A fully-resolved source location — produced on demand from a LazySrcLoc.
+struct SrcLoc {
+    uint32_t file_id     = 0;
+    uint32_t byte_offset = 0;
 
-    // Literals
-    int_literal,
-    float_literal,
-    string_literal,
-    bool_literal,
+    bool is_valid() const noexcept { return file_id != 0; }
+};
 
-    // Arithmetic
-    add, sub, mul, div_, mod, neg,
+// Owning declaration context — required to resolve Decl-relative LazySrcLoc.
+struct Decl {
+    uint32_t file_id     = 0;
+    uint32_t byte_offset = 0; // base byte offset of the declaration
+    uint32_t node_offset = 0; // base AST node offset of the declaration
+};
 
-    // Comparison
-    eq, neq, lt, lte, gt, gte,
-
-    // Logical
-    logical_and, logical_or, logical_not,
-
-    // Types
-    typeof_, elem_type, optional_type, ptr_type,
-
-    // Calls / builtins
-    call,
-    compile_error,
-    import,
-
-    COUNT,
+// Lazy source location — compact tagged union (≤ 5 bytes).
+// Most instructions store Tag::Unneeded (nothing at all, via sparse map).
+struct LazySrcLoc {
+    enum class Tag : uint8_t {
+        Unneeded,
+        EntireFile,
+        ByteAbs,
+        TokenAbs,
+        NodeAbs,
+        ByteOffset,
+        TokenOffset,
+        NodeOffset,
+        NodeOffsetBinLhs,
+        NodeOffsetBinRhs,
     };
 
-    enum class Ref : std::uint8_t {
-        // Special sentinels occupy the low range
-    none = 0,
-    zero = 1,
-    one  = 2,
-    unreachable_value = 3,
+    Tag tag = Tag::Unneeded;
+
+    union {
+        uint32_t abs         = 0; // ByteAbs, TokenAbs, NodeAbs
+        uint32_t offset;          // ByteOffset, TokenOffset
+        int32_t  node_offset;     // NodeOffset, NodeOffsetBinLhs/Rhs
     };
 
-            
-            Tag tag; // 1 byte
-            Data data; // // 8 bytes (payload)
-        };
-    #pragma pack(pop)
+    // Convenience factories ------------------------------------------------
+    static LazySrcLoc unneeded()            noexcept { return LazySrcLoc{Tag::Unneeded, {0}}; }
+    static LazySrcLoc entire_file()         noexcept { return LazySrcLoc{Tag::EntireFile, {0}}; }
+    static LazySrcLoc byte_abs(uint32_t b)  noexcept { LazySrcLoc l; l.tag = Tag::ByteAbs;   l.abs         = b; return l; }
+    static LazySrcLoc token_abs(uint32_t t) noexcept { LazySrcLoc l; l.tag = Tag::TokenAbs;  l.abs         = t; return l; }
+    static LazySrcLoc node_abs(uint32_t n)  noexcept { LazySrcLoc l; l.tag = Tag::NodeAbs;   l.abs         = n; return l; }
+    static LazySrcLoc byte_offset(uint32_t o)  noexcept { LazySrcLoc l; l.tag = Tag::ByteOffset; l.offset = o; return l; }
+    static LazySrcLoc token_offset(uint32_t o) noexcept { LazySrcLoc l; l.tag = Tag::TokenOffset; l.offset = o; return l; }
+    static LazySrcLoc node_offset(int32_t o)   noexcept { LazySrcLoc l; l.tag = Tag::NodeOffset; l.node_offset = o; return l; }
 
+    bool is_unneeded() const noexcept { return tag == Tag::Unneeded; }
+};
 
+// Resolve a LazySrcLoc to a concrete SrcLoc using the owning Decl.
+SrcLoc resolve_lazy_src(LazySrcLoc lazy, const Decl& decl) noexcept;
 
-    class CIR
-    {
-        using EIndex = std::uint32_t;
-    using Byte = std::uint8_t;
-    
-    public:
+// ===========================================================================
+// The central CIR container
+// ===========================================================================
+class CIR {
+public:
+    // ---- SoA instruction storage -----------------------------------------
+    // Each instruction is logically 9 bytes: 1 byte tag + 8 bytes data.
+    std::vector<Inst::Tag>  tags;
+    std::vector<Inst::Data> data;
 
-            uint32_t inst_count() const { return (uint32_t)tags.size(); }
+    // Variable-length payloads (indices into `extra` are stored in `data`).
+    std::vector<uint32_t> extra;
 
-    Inst get(uint32_t idx) const {
-        assert(idx < insts.size());
-        return insts[idx];
+    // Interned string pool. Index 0 is reserved as "no string".
+    std::vector<uint8_t>  string_bytes;
+
+    // Deduplication map — only used while building (AstGen-equivalent phase).
+    std::unordered_map<std::string_view, uint32_t> string_table;
+
+    // Sparse LazySrcLoc side-table.
+    std::unordered_map<uint32_t, LazySrcLoc> lazy_src_locs;
+
+    // ---- construction ----------------------------------------------------
+    CIR();
+    CIR(const CIR&)            = default;
+    CIR& operator=(const CIR&) = default;
+    CIR(CIR&&) noexcept        = default;
+    CIR& operator=(CIR&&) noexcept = default;
+    ~CIR() = default;
+
+    // ---- instruction emission -------------------------------------------
+    InstRef push(Inst::Tag tag, Inst::Data d);
+    InstRef push_with_src(Inst::Tag tag, Inst::Data d, LazySrcLoc src);
+
+    // ---- accessors -------------------------------------------------------
+    size_t  size() const noexcept { return tags.size(); }
+    bool    empty() const noexcept { return tags.empty(); }
+    Inst::Tag  tag(InstRef ref)  const;
+    Inst::Data data_of(InstRef ref) const;
+
+    bool     valid_ref(InstRef ref) const noexcept;
+    void     clear() noexcept;
+
+    // ---- extra payload helpers ------------------------------------------
+    uint32_t extra_append(uint32_t value);
+    uint32_t extra_append(std::initializer_list<uint32_t> values);
+    uint32_t extra_append(const uint32_t* values, size_t count);
+    uint32_t extra_size() const noexcept { return static_cast<uint32_t>(extra.size()); }
+    uint32_t extra_at(uint32_t idx) const;
+
+    // ---- string interning -----------------------------------------------
+    // Returns a 32-bit offset into `string_bytes`. Strings are null-terminated.
+    uint32_t intern_string(std::string_view s);
+
+    // Null-terminated access (Zig's default reference style).
+    std::string_view null_terminated_string(uint32_t start) const;
+
+    // Offset + length access (for strings that may contain embedded nulls).
+    std::string_view string_with_len(uint32_t start, uint32_t len) const;
+
+    uint32_t string_bytes_size() const noexcept {
+        return static_cast<uint32_t>(string_bytes.size());
     }
 
-    InstRef push(Inst inst) {
-        uint32_t idx = (uint32_t)insts.size();
-        insts.push_back(inst);
-        return Ref::from_index(idx);
-    }
+    // ---- lazy source tracking -------------------------------------------
+    void set_src(uint32_t inst_index, LazySrcLoc loc);
+    std::optional<LazySrcLoc> get_src(uint32_t inst_index) const;
+    SrcLoc resolve_src(uint32_t inst_index, const Decl& decl) const;
 
-    std::string_view str_at(uint32_t start, uint32_t len) const {
-        return std::string_view(bytes.data() + start, len);
-    }
-
-    public:
-
-    std::vector<Inst>  insts;
-    std::vector<Byte>   bytes;
-    std::vector<EIndex> extra;
-
-    };
+    // ---- debugging / sanity ---------------------------------------------
+    // Asserts that the SoA arrays are the same length.
+    bool invariants_hold() const noexcept;
+};
 
 } // namespace cora::cir
 

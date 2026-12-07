@@ -2,17 +2,17 @@
 #define CORA_CIR_READER_H
 
 #include <Cora/CIR/CIR.h>
-
-#include <cstdint>
-#include <optional>
-#include <string>
-#include <vector>
+#include <istream>
 
 namespace cora::cir
 {
-    class Reader final
-    {
-    };
+
+class Reader {
+public:
+    static void read(CIR& cir, std::istream& is);
+};
+
+
 } // namespace cora::cir
 
 #endif // CORA_CIR_READER_H
