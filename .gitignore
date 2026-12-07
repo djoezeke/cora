@@ -68,3 +68,10 @@ Testing/
 .cache/
 .cora-cache/
 .cora-build/
+examples/
+.vscode/
+design/
+.github/copilot-instruction.md
+AGENTS.md
+lib/
+

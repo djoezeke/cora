@@ -1,3 +1,6 @@
-add_executable(cora main.cpp)
-target_link_libraries(cora PRIVATE Cora)
-target_compile_features(cora PRIVATE cxx_std_17)
+# ===================================================================================
+# Copyright © 2026 Sackey Ezekiel Etrue
+# Distributed under the terms of the Apache License, Version 2.0.
+# ===================================================================================
+
+# ===================================================================================
