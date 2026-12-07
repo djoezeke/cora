@@ -8,7 +8,7 @@
 namespace cora::air
 {
 
-        class Writer {
+class Writer {
 public:
     static void write(const AIR& air, std::ostream& os);
 };

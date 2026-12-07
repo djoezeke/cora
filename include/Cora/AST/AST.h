@@ -3,8 +3,6 @@
 
 #include <Cora/AST/Node.h>
 #include <Cora/AST/NodeList.h>
-#include <Cora/Core/DiagnosticCodes.h>
-#include <Cora/Support/SourceLocation.h>
 #include <Cora/Lexer/Token.h>
 #include <Cora/Lexer/TokenList.h>
 
