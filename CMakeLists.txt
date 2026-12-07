@@ -20,13 +20,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Add Project subdirectories
 #------------------------------------------------------------------------------------
 
-include(CTest)
-
 add_subdirectory(src)
 
 add_subdirectory(tools)
 
 if (BUILD_TESTING)
+    include(CTest)
+    enable_testing()
     add_subdirectory(tests)
 endif()
 
