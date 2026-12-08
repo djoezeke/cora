@@ -32,8 +32,6 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CoraArchitecture)
 include(CoraPlatforms)
 include(CoraCompilers)
-include(CoraAddTest)
-include(CoraAddBenchmark)
 
 if(CORA_ENABLE_CLANG_TIDY)
     find_program(CLANG_TIDY_EXECUTABLE NAMES clang-tidy)
@@ -54,6 +52,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 #------------------------------------------------------------------------------------
 
 add_subdirectory(src)
+
 if(CORA_BUILD_TOOLS)
     add_subdirectory(tools)
 endif()
@@ -61,10 +60,6 @@ endif()
 if(BUILD_TESTING)
     enable_testing()
     add_subdirectory(tests)
-endif()
-
-if(CORA_BUILD_BENCHMARKS)
-    add_subdirectory(benchmarks)
 endif()
 
 include(CMakePackageConfigHelpers)
