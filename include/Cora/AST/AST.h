@@ -2,9 +2,7 @@
 #define CORA_AST_AST_H
 
 #include <Cora/AST/Node.h>
-#include <Cora/AST/NodeList.h>
 #include <Cora/Lexer/Token.h>
-#include <Cora/Lexer/TokenList.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -90,9 +88,9 @@ namespace cora::ast
         ~AST() = default;
 
         // -------- Storage ----------------------------------------------------
-        NodeList<> nodes;
+        std::vector<Node> nodes;
+        std::vector<Token> tokens;
         std::vector<NIndex> extra_data{ENull};
-        lexer::TokenList<> tokens;
         std::string source;
         core::FileID file_id = core::INVALID_FILE_ID;
 
