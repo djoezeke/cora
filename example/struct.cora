@@ -1,0 +1,15 @@
+struct Point {
+    x: i32,
+    y: i32,
+
+    func(self: *Point) translate(dx: i32, dy: i32) -> void {
+        self.x += dx;
+        self.y += dy;
+    }
+
+};
+
+pub fn main() void {
+    const p := Point { x: 3, y: 4 };
+    p.translate(2, -1);
+}

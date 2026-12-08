@@ -1,0 +1,25 @@
+enum Shape {
+    Circle(f64),
+    Rectangle(f64, f64),
+
+    func(self: *Shape) name() -> f64 {
+        match (self) {
+            Shape::Circle(r) => 3.14159 * r * r,
+            Shape::Rectangle(w, h) => w * h,
+        }
+    }
+
+}
+
+fn area(shape: Shape) -> f64 {
+    match shape {
+        Shape::Circle(r) => 3.14159 * r * r,
+        Shape::Rectangle(w, h) => w * h,
+    }
+}
+
+fn main() {
+    rect := Shape::Rectangle(4.0, 5.0);
+    name := rect.name();
+    area := area(rect);
+}

@@ -1,0 +1,22 @@
+
+func add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+func main() {
+
+    x := 10;
+    ptr := &x;
+    *ptr = 20;
+
+    mut sum := 0;
+    const max := 10;
+
+    for (i := 0; i < 10; i += 1) {
+        if (i % 2 == 0) {
+            sum += i;
+        }
+    }
+
+    // sum is 30
+}
