@@ -1,4 +1,4 @@
-#include <cora/CIR/Builder.h>
+#include <Cora/CIR/Builder.h>
 
 namespace cora::cir {
 

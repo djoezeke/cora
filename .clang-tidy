@@ -15,7 +15,7 @@ Checks: "*,
   -cppcoreguidelines-special-member-functions,
   "
 
-HeaderFilterRegex: '<Cora/.*\.h.*>'
+HeaderFilterRegex: '.*[/\\]include[/\\]Cora[/\\].*'
 ImplementationFileExtensions: ["cpp"]
 HeaderFileExtensions: ["h", "hpp"]
 WarningsAsErrors: "*"

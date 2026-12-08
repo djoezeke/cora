@@ -27,9 +27,12 @@ endif()
 
 file(GLOB_RECURSE TIDY_FILES
     LIST_DIRECTORIES false
-    "${PROJECT_SOURCE_DIR}/include/*/*.h"
-    "${PROJECT_SOURCE_DIR}/include/*/*.hpp"
+    "${PROJECT_SOURCE_DIR}/include/*.h"
+    "${PROJECT_SOURCE_DIR}/include/*.hpp"
     "${PROJECT_SOURCE_DIR}/src/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/*.cpp"
+    "${PROJECT_SOURCE_DIR}/benchmarks/*.cpp"
 )
 
 if(TIDY_FILES STREQUAL "")
@@ -37,7 +40,7 @@ if(TIDY_FILES STREQUAL "")
     return()
 endif()
 
-string(REPLACE "\\" "/" _include_dir_regex "${PROJECT_SOURCE_DIR}/include/.*")
+string(REPLACE "\\" "/" _include_dir_regex "${PROJECT_SOURCE_DIR}/include/Cora/.*")
 set(_tidy_failed OFF)
 
 foreach(_file IN LISTS TIDY_FILES)

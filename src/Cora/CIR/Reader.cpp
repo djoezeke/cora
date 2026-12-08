@@ -1,4 +1,4 @@
-#include <cora/CIR/Reader.h>
+#include <Cora/CIR/Reader.h>
 #include <stdexcept>
 
 namespace cora::cir {

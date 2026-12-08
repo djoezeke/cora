@@ -1,4 +1,4 @@
-#include <cora/CIR/Printer.h>
+#include <Cora/CIR/Printer.h>
 #include <iomanip>
 
 namespace cora::cir {

@@ -1,4 +1,4 @@
-#include <cora/CIR/CIR.h>
+#include <Cora/CIR/CIR.h>
 
 #include <array>
 

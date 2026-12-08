@@ -1,7 +1,7 @@
 #ifndef CORA_CIR_VERIFIER_H
 #define CORA_CIR_VERIFIER_H
 
-#include <cora/CIR/CIR.h>
+#include <Cora/CIR/CIR.h>
 
 #include <string>
 

@@ -1,4 +1,4 @@
-#include <cora/CIR/Writer.h>
+#include <Cora/CIR/Writer.h>
 #include <cstring>
 
 namespace cora::cir {

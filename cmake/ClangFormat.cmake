@@ -23,9 +23,12 @@ endif()
 
 file(GLOB_RECURSE FORMAT_FILES
     LIST_DIRECTORIES false
-    "${PROJECT_SOURCE_DIR}/include/*/*.h"
-    "${PROJECT_SOURCE_DIR}/include/*/*.hpp"
+    "${PROJECT_SOURCE_DIR}/include/*.h"
+    "${PROJECT_SOURCE_DIR}/include/*.hpp"
     "${PROJECT_SOURCE_DIR}/src/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/*.cpp"
+    "${PROJECT_SOURCE_DIR}/benchmarks/*.cpp"
 )
 
 if(FORMAT_FILES STREQUAL "")

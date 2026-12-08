@@ -1,12 +1,1 @@
-# ===================================================================================
-# Copyright © 2026 Sackey Ezekiel Etrue
-# Distributed under the terms of the Apache License, Version 2.0.
-# ===================================================================================
-
-add_subdirectory(fmt)
-
-add_subdirectory(vet)
-
-add_subdirectory(doc)
-
-# ===================================================================================
+add_subdirectory(cora)

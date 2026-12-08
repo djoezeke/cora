@@ -6,7 +6,7 @@
 
 ---
 BasedOnStyle: LLVM
-Standard: Cpp20
+Standard: c++20
 Language: Cpp
 
 # Indentation
@@ -32,7 +32,7 @@ NamespaceIndentation: All
 IncludeBlocks: Regroup
 IncludeCategories:
   - Priority: 1
-    Regex: '<Cora/.*\.h.*>'
+    Regex: '<[Cc]ora/.*\.h.*>'
   - Priority: 2
     Regex: '<catch2/.*\.hpp>'
   - Priority: 3

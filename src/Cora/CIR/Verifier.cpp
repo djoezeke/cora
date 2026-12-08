@@ -1,4 +1,4 @@
-#include <cora/CIR/Verifier.h>
+#include <Cora/CIR/Verifier.h>
 #include <sstream>
 
 namespace cora::cir {

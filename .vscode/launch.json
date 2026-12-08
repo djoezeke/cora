@@ -1,60 +1,32 @@
 {
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Debug corac (C Backend)",
-      "type": "cppdbg",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/src/apps/corac/corac.exe",
-      "args": ["examples/hello.cora", "--emit=c", "-o", "build/hello.c"],
-      "cwd": "${workspaceFolder}",
-      "MIMode": "gdb",
-      "miDebuggerPath": "gdb.exe",
-      "preLaunchTask": "CMake: Build"
-    },
-    {
-      "name": "Debug corac (LLVM Backend)",
-      "type": "cppdbg",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/src/apps/corac/corac.exe",
-      "args": ["examples/hello.cora", "--emit=llvm", "-o", "build/hello.ll"],
-      "cwd": "${workspaceFolder}",
-      "MIMode": "gdb",
-      "miDebuggerPath": "gdb.exe",
-      "preLaunchTask": "CMake: Build"
-    },
-    {
-      "name": "Debug cora-fmt",
-      "type": "cppdbg",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/src/apps/cora_fmt/cora_fmt.exe",
-      "args": ["--check", "examples/hello.cora"],
-      "cwd": "${workspaceFolder}",
-      "MIMode": "gdb",
-      "miDebuggerPath": "gdb.exe",
-      "preLaunchTask": "CMake: Build"
-    },
-    {
-      "name": "Debug cora-vet",
-      "type": "cppdbg",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/src/apps/cora_fmt/cora_fmt.exe",
-      "args": ["--check", "examples/hello.cora"],
-      "cwd": "${workspaceFolder}",
-      "MIMode": "gdb",
-      "miDebuggerPath": "gdb.exe",
-      "preLaunchTask": "CMake: Build"
-    },
-    {
-      "name": "Debug Compiler Tests",
-      "type": "cppdbg",
-      "request": "launch",
-      "program": "${workspaceFolder}/build/unit_tests.exe",
-      "args": ["--break"],
-      "cwd": "${workspaceFolder}",
-      "MIMode": "gdb",
-      "miDebuggerPath": "gdb.exe",
-      "preLaunchTask": "CMake: Build"
-    }
-  ]
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug Cora Compiler",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/Debug/cora.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "CMake: Build Compiler"
+        },
+        {
+            "name": "Debug Cora Tests",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/Debug/cora-tests.exe",
+            "args": ["--break"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "CMake: Build Tests"
+        },
+        {
+            "name": "Debug Lexer Benchmark",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/Debug/cora-lexer-benchmark.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "CMake: Build Benchmarks"
+        }
+    ]
 }
