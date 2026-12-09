@@ -12,10 +12,10 @@
 namespace cora::air
 {
 
-    class AirBuilder
+    class Builder
     {
     public:
-        explicit AirBuilder(Air &air) : air_(air) {}
+        explicit Builder(Air &air) : air_(air) {}
 
         // ---- block management -----------------------------------------------
         uint32_t begin_block() { return air_.begin_block(); }

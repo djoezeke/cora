@@ -9,13 +9,13 @@ namespace cora::safety
     // ===========================================================================
     // SafetyBuilder — the bridge between AIR emission and borrow fact recording.
     //
-    // It wraps AirBuilder; every method that produces a borrow-checking-relevant
+    // It wraps Builder; every method that produces a borrow-checking-relevant
     // instruction also populates the corresponding facts in SafetyInfo.
     // ===========================================================================
     class SafetyBuilder
     {
     public:
-        SafetyBuilder(air::AirBuilder &air, SafetyInfo &info)
+        SafetyBuilder(air::Builder &air, SafetyInfo &info)
             : air_(air), info_(info) {}
 
         // ---- borrows --------------------------------------------------------
@@ -47,7 +47,7 @@ namespace cora::safety
         const SafetyInfo &info() const noexcept { return info_; }
 
     private:
-        air::AirBuilder &air_;
+        air::Builder &air_;
         SafetyInfo &info_;
     };
 
