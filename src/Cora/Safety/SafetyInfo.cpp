@@ -1,4 +1,4 @@
-#include <Cora/Safety/SafetyInfo.h">
+#include <Cora/Safety/SafetyInfo.h>
 
 namespace cora::safety
 {

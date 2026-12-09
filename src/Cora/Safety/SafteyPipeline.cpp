@@ -1,4 +1,4 @@
-#include <Cora/Safety/SafetyPipeline.h>
+#include <Cora/Safety/SafteyPipeline.h>
 
 namespace cora::safety
 {

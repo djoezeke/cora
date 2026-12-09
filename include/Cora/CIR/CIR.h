@@ -97,6 +97,10 @@ namespace cora::cir
             loop,
             br,
             condbr,
+            symbol_ref,
+            len,
+            cast,
+            struct_type,
             invalid,
         };
 
@@ -222,6 +226,93 @@ namespace cora::cir
     // Resolve a LazySrcLoc to a concrete SrcLoc using the owning Decl.
     SrcLoc resolve_lazy_src(LazySrcLoc lazy, const Decl &decl) noexcept;
 
+    // ---------------------------------------------------------------------------
+    // Typed CIR values
+    // ---------------------------------------------------------------------------
+    enum class TypeKind : uint8_t
+    {
+        Invalid,
+        Error,
+        Void,
+        Bool,
+        Char,
+        Int,
+        UInt,
+        Float,
+        String,
+        Null,
+        Pointer,
+        Array,
+        Slice,
+        Function,
+        Struct,
+        Enum,
+        Unknown,
+    };
+
+    struct FieldInfo
+    {
+        std::string name;
+        uint32_t type = 0;   // index into CIR::type_table
+        uint32_t offset = 0; // field ordinal
+
+        bool operator==(const FieldInfo &other) const noexcept
+        {
+            return name == other.name && type == other.type &&
+                   offset == other.offset;
+        }
+    };
+
+    struct TypeInfo
+    {
+        TypeKind kind = TypeKind::Invalid;
+        uint16_t bit_width = 0;
+        bool is_signed = false;
+        uint32_t element = 0;   // pointer/array/slice element type
+        uint64_t length = 0;    // array length
+        uint32_t result = 0;    // function result type
+        std::vector<uint32_t> params; // function parameter types
+        std::vector<FieldInfo> fields; // struct fields
+        std::string display;
+
+        [[nodiscard]] bool operator==(const TypeInfo &other) const noexcept
+        {
+            return kind == other.kind && bit_width == other.bit_width &&
+                   is_signed == other.is_signed && element == other.element &&
+                   length == other.length && result == other.result &&
+                   params == other.params && fields == other.fields &&
+                   display == other.display;
+        }
+    };
+
+    /// Per-instruction typing information. `is_place` distinguishes a typed
+    /// location (alloca, deref, field/index projection) from a value.
+    struct ValueInfo
+    {
+        uint32_t type = 0; // index into CIR::type_table; 0 means unknown
+        bool is_place = false;
+    };
+
+    /// Structured control-flow metadata attached to `block` and `loop`
+    /// instructions. It is stored out-of-line so the 9-byte instruction
+    /// records remain unchanged.
+    enum class TerminatorKind : uint8_t
+    {
+        None,
+        Fallthrough,
+        Branch,
+        CondBranch,
+        Return,
+        Unreachable,
+    };
+
+    struct BlockInfo
+    {
+        TerminatorKind terminator = TerminatorKind::None;
+        std::vector<uint32_t> arguments;  // block argument value refs
+        std::vector<uint32_t> successors; // successor block refs
+    };
+
     // ===========================================================================
     // The central CIR container
     // ===========================================================================
@@ -239,6 +330,15 @@ namespace cora::cir
 
         // One 5-byte lazy source record per instruction; Unneeded is the sentinel.
         std::vector<PackedLazySrcLoc> source_locations;
+
+        // Parallel typed-value metadata. Empty means the CIR predates typing.
+        std::vector<ValueInfo> value_info;
+
+        // Parallel block/terminator metadata. Empty means no CFG metadata.
+        std::vector<BlockInfo> block_info;
+
+        // Canonical type table. Index 0 is the invalid type.
+        std::vector<TypeInfo> type_table;
 
         // Source identity and path are shared by all instruction locations.
         uint32_t source_file_id = 0;
@@ -258,6 +358,22 @@ namespace cora::cir
         void reserve(size_t instruction_count, size_t extra_count,
                      size_t string_bytes_count);
 
+        /// Replace an instruction in place. Used to resolve forward references
+        /// when lowering structured control flow.
+        void patch(InstRef ref, Inst::Tag tag, Inst::Data d);
+        void patch_with_src(InstRef ref, Inst::Tag tag, Inst::Data d,
+                            LazySrcLoc src);
+
+        // ---- typing ----------------------------------------------------------
+        uint32_t intern_type(const TypeInfo &info);
+        uint32_t intern_type(std::string_view spelling);
+        [[nodiscard]] const TypeInfo &type_info(uint32_t id) const;
+        [[nodiscard]] std::string_view type_display(uint32_t id) const;
+        void set_value_info(InstRef ref, ValueInfo info);
+        [[nodiscard]] ValueInfo value_info_of(InstRef ref) const;
+        void set_block_info(InstRef ref, BlockInfo info);
+        [[nodiscard]] const BlockInfo *block_info_of(InstRef ref) const;
+
         // ---- accessors -------------------------------------------------------
         size_t size() const noexcept { return instructions.size(); }
         bool empty() const noexcept { return instructions.empty(); }
@@ -266,6 +382,9 @@ namespace cora::cir
 
         bool valid_ref(InstRef ref) const noexcept;
         void clear();
+
+        // ---- CFG validation --------------------------------------------------
+        [[nodiscard]] bool validate_cfg(std::string *error = nullptr) const;
 
         // ---- extra payload helpers ------------------------------------------
         uint32_t extra_append(uint32_t value);
@@ -314,6 +433,7 @@ namespace cora::cir
         {
             return source_file_name_offset_;
         }
+        bool has_type_info() const noexcept { return has_type_info_; }
         Inst::Tag tag(InstRef ref) const;
         Inst::Data data_of(InstRef ref) const;
         uint32_t extra_at(uint32_t index) const;
@@ -331,6 +451,7 @@ namespace cora::cir
         size_t extra_offset_ = 0;
         size_t strings_offset_ = 0;
         size_t source_locations_offset_ = 0;
+        bool has_type_info_ = false;
     };
 
 } // namespace cora::cir

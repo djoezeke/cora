@@ -42,6 +42,100 @@ namespace cora::cir
                 throw std::runtime_error("failed to write CIR data");
             }
         }
+
+        void write_u32(std::ostream &out, uint32_t value)
+        {
+            write_bytes(out, &value, sizeof(value));
+        }
+
+        void write_u64(std::ostream &out, uint64_t value)
+        {
+            write_bytes(out, &value, sizeof(value));
+        }
+
+        [[nodiscard]] uint64_t type_section_size(const CIR &cir)
+        {
+            uint64_t size = 20; // magic, version, type/value/block counts
+            for (const TypeInfo &info : cir.type_table)
+            {
+                size += 32;
+                size += static_cast<uint64_t>(info.params.size()) * 4;
+                for (const FieldInfo &field : info.fields)
+                {
+                    size += 12 + field.name.size();
+                }
+                size += info.display.size();
+            }
+            size += static_cast<uint64_t>(cir.value_info.size()) * 8;
+            for (const BlockInfo &info : cir.block_info)
+            {
+                size += 12;
+                size += static_cast<uint64_t>(info.arguments.size()) * 4;
+                size += static_cast<uint64_t>(info.successors.size()) * 4;
+            }
+            return size;
+        }
+
+        void write_type_section(std::ostream &out, const CIR &cir)
+        {
+            write_u32(out, 0x45505954u); // "TYPE"
+            write_u32(out, 1u);
+            write_u32(out, static_cast<uint32_t>(cir.type_table.size()));
+            write_u32(out, static_cast<uint32_t>(cir.value_info.size()));
+            write_u32(out, static_cast<uint32_t>(cir.block_info.size()));
+
+            for (const TypeInfo &info : cir.type_table)
+            {
+                write_bytes(out, &info.kind, sizeof(info.kind));
+                const uint8_t flags = info.is_signed ? 1u : 0u;
+                write_bytes(out, &flags, sizeof(flags));
+                write_bytes(out, &info.bit_width, sizeof(info.bit_width));
+                write_u32(out, info.element);
+                write_u64(out, info.length);
+                write_u32(out, info.result);
+                write_u32(out, static_cast<uint32_t>(info.params.size()));
+                write_u32(out, static_cast<uint32_t>(info.fields.size()));
+                write_u32(out, static_cast<uint32_t>(info.display.size()));
+                for (uint32_t param : info.params)
+                {
+                    write_u32(out, param);
+                }
+                for (const FieldInfo &field : info.fields)
+                {
+                    write_u32(out, static_cast<uint32_t>(field.name.size()));
+                    write_bytes(out, field.name.data(), field.name.size());
+                    write_u32(out, field.type);
+                    write_u32(out, field.offset);
+                }
+                write_bytes(out, info.display.data(), info.display.size());
+            }
+            for (const ValueInfo &info : cir.value_info)
+            {
+                write_u32(out, info.type);
+                const uint8_t flags = info.is_place ? 1u : 0u;
+                write_bytes(out, &flags, sizeof(flags));
+                const uint8_t padding[3] = {0, 0, 0};
+                write_bytes(out, padding, sizeof(padding));
+            }
+            for (const BlockInfo &info : cir.block_info)
+            {
+                const uint8_t terminator =
+                    static_cast<uint8_t>(info.terminator);
+                write_bytes(out, &terminator, sizeof(terminator));
+                const uint8_t padding[3] = {0, 0, 0};
+                write_bytes(out, padding, sizeof(padding));
+                write_u32(out, static_cast<uint32_t>(info.arguments.size()));
+                write_u32(out, static_cast<uint32_t>(info.successors.size()));
+                for (uint32_t argument : info.arguments)
+                {
+                    write_u32(out, argument);
+                }
+                for (uint32_t successor : info.successors)
+                {
+                    write_u32(out, successor);
+                }
+            }
+        }
     } // namespace
 
     void Writer::write(const CIR &cir, std::ostream &os)
@@ -71,7 +165,8 @@ namespace cora::cir
             static_cast<uint64_t>(cir.extra.size()) * sizeof(uint32_t) +
             cir.string_bytes.size() +
             static_cast<uint64_t>(cir.source_locations.size()) *
-                sizeof(PackedLazySrcLoc);
+                sizeof(PackedLazySrcLoc) +
+            type_section_size(cir);
         DiskHeader header;
         header.instruction_count = static_cast<uint32_t>(cir.size());
         header.extra_count = static_cast<uint32_t>(cir.extra.size());
@@ -88,6 +183,7 @@ namespace cora::cir
         write_bytes(os, cir.string_bytes.data(), cir.string_bytes.size());
         write_bytes(os, cir.source_locations.data(),
                     cir.source_locations.size() * sizeof(PackedLazySrcLoc));
+        write_type_section(os, cir);
     }
 
 } // namespace cora::cir

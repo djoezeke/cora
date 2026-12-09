@@ -9,6 +9,12 @@
 namespace cora::cir
 {
 
+    struct StructFieldDef
+    {
+        std::string_view name;
+        std::string_view type;
+    };
+
     class Builder
     {
     public:
@@ -29,6 +35,8 @@ namespace cora::cir
                          LazySrcLoc src = LazySrcLoc::unneeded());
         InstRef symbol(std::string_view name,
                        LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef symbol_ref(std::string_view name, uint32_t symbol_id,
+                           LazySrcLoc src = LazySrcLoc::unneeded());
         InstRef param(std::string_view name, std::string_view type,
                       LazySrcLoc src = LazySrcLoc::unneeded());
         InstRef alloca_slot(std::string_view name, std::string_view type,
@@ -52,7 +60,32 @@ namespace cora::cir
         InstRef condbr(InstRef cond, InstRef then_block, InstRef else_block,
                        LazySrcLoc src = LazySrcLoc::unneeded());
 
+        InstRef br(InstRef target, LazySrcLoc src = LazySrcLoc::unneeded());
+
+        /// A branch whose target is patched later. Used to lower break and
+        /// continue before the loop exit/header instruction exists.
+        InstRef br_forward(LazySrcLoc src = LazySrcLoc::unneeded());
+
         InstRef ret(InstRef value, LazySrcLoc src = LazySrcLoc::unneeded());
+
+        // ---- aggregates / projections -------------------------------------------
+        InstRef aggregate_init(std::span<const InstRef> elements,
+                               LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef field_access(InstRef base, uint32_t field_index,
+                             LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef index(InstRef base, InstRef index,
+                      LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef len(InstRef value, LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef cast(InstRef value, uint32_t type_id,
+                     LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef struct_type(std::string_view name,
+                            std::span<const StructFieldDef> fields,
+                            LazySrcLoc src = LazySrcLoc::unneeded());
+
+        // ---- forward references -------------------------------------------------
+        InstRef placeholder(LazySrcLoc src = LazySrcLoc::unneeded());
+        InstRef patch(InstRef ref, Inst::Tag tag, Inst::Data data,
+                      LazySrcLoc src = LazySrcLoc::unneeded());
 
     private:
         CIR &cir_;

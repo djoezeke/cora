@@ -5,6 +5,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
@@ -119,8 +120,10 @@ namespace cora::air
         std::vector<uint8_t> string_bytes;
         std::unordered_map<std::string_view, uint32_t> string_table;
 
-        // Liveness companion — optional, populated after codegen analysis
-        std::optional<class Liveness> liveness;
+        // Liveness companion — optional, populated after codegen analysis.
+        // Stored indirectly so Air remains copyable and AIR.h does not need
+        // the complete Liveness definition.
+        std::shared_ptr<class Liveness> liveness;
 
         // ---- construction ----------------------------------------------------
         Air();

@@ -81,6 +81,14 @@ namespace cora::cir
                              src);
     }
 
+    InstRef Builder::symbol_ref(std::string_view name, uint32_t symbol_id,
+                                LazySrcLoc src)
+    {
+        const uint32_t start = cir_.extra_append(
+            {cir_.intern_string(name), symbol_id});
+        return push_with_src(cir_, Inst::Tag::symbol_ref, start, src);
+    }
+
     InstRef Builder::param(std::string_view name, std::string_view type,
                            LazySrcLoc src)
     {
@@ -214,6 +222,112 @@ namespace cora::cir
     InstRef Builder::ret(InstRef value, LazySrcLoc src)
     {
         return push_with_src(cir_, Inst::Tag::ret, value.index, src);
+    }
+
+    InstRef Builder::br(InstRef target, LazySrcLoc src)
+    {
+        if (!target.valid())
+        {
+            throw std::invalid_argument("CIR branch requires a valid target");
+        }
+        return push_with_src(cir_, Inst::Tag::br, target.index, src);
+    }
+
+    InstRef Builder::br_forward(LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::br, UINT32_MAX, src);
+    }
+
+    InstRef Builder::aggregate_init(std::span<const InstRef> elements,
+                                    LazySrcLoc src)
+    {
+        if (elements.size() > std::numeric_limits<uint32_t>::max())
+        {
+            throw std::length_error("CIR aggregate exceeds the element limit");
+        }
+        const uint32_t start = cir_.extra_size();
+        for (InstRef element : elements)
+        {
+            if (!element.valid())
+            {
+                throw std::invalid_argument(
+                    "CIR aggregate contains an invalid element");
+            }
+            cir_.extra_append(element.index);
+        }
+        const uint64_t data =
+            (static_cast<uint64_t>(elements.size()) << 32) | start;
+        return push_with_src(cir_, Inst::Tag::aggregate_init, data, src);
+    }
+
+    InstRef Builder::field_access(InstRef base, uint32_t field_index,
+                                  LazySrcLoc src)
+    {
+        if (!base.valid())
+        {
+            throw std::invalid_argument("CIR field access requires a valid base");
+        }
+        const uint64_t data =
+            (static_cast<uint64_t>(field_index) << 32) | base.index;
+        return push_with_src(cir_, Inst::Tag::field_access, data, src);
+    }
+
+    InstRef Builder::index(InstRef base, InstRef index, LazySrcLoc src)
+    {
+        if (!base.valid() || !index.valid())
+        {
+            throw std::invalid_argument("CIR index requires valid operands");
+        }
+        return push_with_src(cir_, Inst::Tag::index, pack(base, index), src);
+    }
+
+    InstRef Builder::len(InstRef value, LazySrcLoc src)
+    {
+        if (!value.valid())
+        {
+            throw std::invalid_argument("CIR len requires a valid value");
+        }
+        return push_with_src(cir_, Inst::Tag::len, value.index, src);
+    }
+
+    InstRef Builder::cast(InstRef value, uint32_t type_id, LazySrcLoc src)
+    {
+        if (!value.valid())
+        {
+            throw std::invalid_argument("CIR cast requires a valid value");
+        }
+        const uint32_t start = cir_.extra_append({value.index, type_id});
+        return push_with_src(cir_, Inst::Tag::cast, start, src);
+    }
+
+    InstRef Builder::struct_type(std::string_view name,
+                                 std::span<const StructFieldDef> fields,
+                                 LazySrcLoc src)
+    {
+        if (fields.size() > std::numeric_limits<uint32_t>::max())
+        {
+            throw std::length_error("CIR struct exceeds the field limit");
+        }
+        const uint32_t start = cir_.extra_append(
+            {cir_.intern_string(name), static_cast<uint32_t>(fields.size())});
+        for (const StructFieldDef &field : fields)
+        {
+            cir_.extra_append({cir_.intern_string(field.name),
+                               cir_.intern_string(field.type)});
+        }
+        return push_with_src(cir_, Inst::Tag::struct_type, start, src);
+    }
+
+    InstRef Builder::placeholder(LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::invalid, 0, src);
+    }
+
+    InstRef Builder::patch(InstRef ref, Inst::Tag tag, Inst::Data data,
+                           LazySrcLoc src)
+    {
+        cir_.patch_with_src(ref, tag, data, src);
+        return ref;
     }
 
 } // namespace cora::cir

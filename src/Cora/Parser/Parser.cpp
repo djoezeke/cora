@@ -959,22 +959,54 @@ namespace cora::parser
         }
 
         Node::TIndex name = Node::TNull;
-        if (allow_name && check(Tag::T_IDENT))
+        std::vector<Node::NIndex> params;
+        if (allow_name && check(Tag::T_LPAREN))
         {
-            name = currentIndex();
-            (void)advance();
+            // Method form: `func(self: *Point) translate(dx: i32) -> void`.
+            // The receiver parameter list is merged in front of the regular
+            // parameters so lowering sees one uniform signature.
+            const std::vector<Node::NIndex> receiver = parseParamList(true);
+            if (check(Tag::T_IDENT))
+            {
+                name = currentIndex();
+                (void)advance();
+            }
+            else
+            {
+                errorExpected(Tag::T_IDENT);
+            }
+            const std::vector<Node::NIndex> method_params =
+                parseParamList(true);
+            params = receiver;
+            params.insert(params.end(), method_params.begin(),
+                          method_params.end());
         }
-        else if (allow_name)
+        else
         {
-            errorExpected(Tag::T_IDENT);
-        }
+            if (allow_name && check(Tag::T_IDENT))
+            {
+                name = currentIndex();
+                (void)advance();
+            }
+            else if (allow_name)
+            {
+                errorExpected(Tag::T_IDENT);
+            }
 
-        skipGenericParams();
-        const std::vector<Node::NIndex> params = parseParamList(true);
+            skipGenericParams();
+            params = parseParamList(true);
+        }
 
         Node::NIndex return_type = Node::NNull;
         if (match(Tag::T_ARROW))
         {
+            return_type = parseType();
+        }
+        else if (check(Tag::T_IDENT) || check(Tag::T_TBOOL) ||
+                 check(Tag::T_MUL) || check(Tag::T_BITAND) ||
+                 check(Tag::T_LBRACKET) || check(Tag::T_FN))
+        {
+            // Bare return type before the body, e.g. `fn main() void {`.
             return_type = parseType();
         }
 

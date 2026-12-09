@@ -79,6 +79,12 @@ namespace cora::cir
                 out << " @";
                 print_string(out, cir, first);
                 break;
+            case Inst::Tag::symbol_ref:
+                out << " @";
+                print_string(out, cir, cir.extra[first]);
+                out << '#';
+                out << cir.extra[first + 1];
+                break;
             case Inst::Tag::param:
             case Inst::Tag::alloca:
                 out << ' ';
@@ -173,6 +179,37 @@ namespace cora::cir
                 out << " : ";
                 print_ref(out, cir.extra[first + 2]);
                 break;
+            case Inst::Tag::len:
+                out << ' ';
+                print_ref(out, first);
+                break;
+            case Inst::Tag::cast:
+                out << ' ';
+                print_ref(out, cir.extra[first]);
+                out << " as ";
+                out << cir.type_display(cir.extra[first + 1]);
+                break;
+            case Inst::Tag::struct_type:
+            {
+                const uint32_t field_count =
+                    first + 1 < cir.extra.size() ? cir.extra[first + 1] : 0;
+                out << " @";
+                print_string(out, cir, cir.extra[first]);
+                out << " {";
+                for (uint32_t field = 0; field < field_count; ++field)
+                {
+                    if (field != 0)
+                    {
+                        out << ", ";
+                    }
+                    print_string(out, cir, cir.extra[first + 2 + field * 2]);
+                    out << ": ";
+                    print_string(out,
+                                 cir, cir.extra[first + 3 + field * 2]);
+                }
+                out << '}';
+                break;
+            }
             case Inst::Tag::invalid:
                 break;
             }
@@ -187,6 +224,15 @@ namespace cora::cir
                         out << std::quoted(cir.source_file_name()) << ':';
                     }
                     out << "byte " << src->abs;
+                }
+            }
+            const ValueInfo info = cir.value_info_of(ref);
+            if (info.type != 0)
+            {
+                out << " : " << cir.type_display(info.type);
+                if (info.is_place)
+                {
+                    out << " place";
                 }
             }
             out << '\n';

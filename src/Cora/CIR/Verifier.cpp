@@ -1,6 +1,8 @@
 #include <Cora/CIR/Verifier.h>
 
+#include <functional>
 #include <sstream>
+#include <unordered_set>
 
 namespace cora::cir
 {
@@ -42,6 +44,49 @@ namespace cora::cir
             message << "instruction " << index << ' ' << reason;
             return message.str();
         }
+
+        [[nodiscard]] bool is_unknown_type(const TypeInfo &info) noexcept
+        {
+            return info.kind == TypeKind::Invalid || info.kind == TypeKind::Error ||
+                   info.kind == TypeKind::Unknown;
+        }
+
+        [[nodiscard]] bool is_numeric(const TypeInfo &info) noexcept
+        {
+            return info.kind == TypeKind::Int || info.kind == TypeKind::UInt ||
+                   info.kind == TypeKind::Float || info.kind == TypeKind::Char;
+        }
+
+        [[nodiscard]] bool is_integer(const TypeInfo &info) noexcept
+        {
+            return info.kind == TypeKind::Int || info.kind == TypeKind::UInt ||
+                   info.kind == TypeKind::Char;
+        }
+
+        [[nodiscard]] bool is_bool(const TypeInfo &info) noexcept
+        {
+            return info.kind == TypeKind::Bool;
+        }
+
+        [[nodiscard]] bool is_pointer(const TypeInfo &info) noexcept
+        {
+            return info.kind == TypeKind::Pointer;
+        }
+
+        [[nodiscard]] bool same_or_unknown(const TypeInfo &lhs,
+                                           const TypeInfo &rhs) noexcept
+        {
+            if (is_unknown_type(lhs) || is_unknown_type(rhs))
+            {
+                return true;
+            }
+            return lhs == rhs;
+        }
+
+        [[nodiscard]] bool is_block_tag(Inst::Tag tag) noexcept
+        {
+            return tag == Inst::Tag::block || tag == Inst::Tag::loop;
+        }
     } // namespace
 
     bool Verifier::verify(const CIR &cir, std::string &error)
@@ -53,6 +98,7 @@ namespace cora::cir
             return false;
         }
 
+        const bool typed = !cir.value_info.empty();
         for (std::size_t index = 0; index < cir.size(); ++index)
         {
             const InstRef ref = InstRef::make(static_cast<uint32_t>(index));
@@ -60,6 +106,8 @@ namespace cora::cir
             const uint64_t data = cir.data_of(ref);
             const uint32_t first = static_cast<uint32_t>(data);
             const uint32_t second = static_cast<uint32_t>(data >> 32);
+            const ValueInfo info = cir.value_info_of(ref);
+            const TypeInfo &result_type = cir.type_info(info.type);
 
             switch (tag)
             {
@@ -68,6 +116,16 @@ namespace cora::cir
                 if (!valid_string(cir, first))
                 {
                     error = instruction_error(index, "has an invalid string offset");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::symbol_ref:
+                if (!valid_extra_range(cir, first, 2) ||
+                    !valid_string(cir, cir.extra[first]))
+                {
+                    error = instruction_error(index,
+                                              "has invalid symbol metadata");
                     return false;
                 }
                 break;
@@ -104,6 +162,11 @@ namespace cora::cir
                         error = instruction_error(index, "references an invalid parameter");
                         return false;
                     }
+                }
+                if (!is_block_tag(cir.tag(InstRef::make(cir.extra[first + 2]))))
+                {
+                    error = instruction_error(index, "has a body that is not a block");
+                    return false;
                 }
                 break;
 
@@ -166,9 +229,20 @@ namespace cora::cir
             case Inst::Tag::neg:
             case Inst::Tag::not_:
             case Inst::Tag::bit_not:
+            case Inst::Tag::len:
                 if (!valid_ref(cir, first))
                 {
                     error = instruction_error(index, "references an invalid operand");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::cast:
+                if (!valid_extra_range(cir, first, 2) ||
+                    !valid_ref(cir, cir.extra[first]) ||
+                    cir.extra[first + 1] >= cir.type_table.size())
+                {
+                    error = instruction_error(index, "has invalid cast metadata");
                     return false;
                 }
                 break;
@@ -223,8 +297,38 @@ namespace cora::cir
                 }
                 break;
 
+            case Inst::Tag::struct_type:
+            {
+                if (!valid_extra_range(cir, first, 2) ||
+                    !valid_string(cir, cir.extra[first]))
+                {
+                    error = instruction_error(index, "has invalid struct metadata");
+                    return false;
+                }
+                const uint32_t field_count =
+                    first + 1 < cir.extra.size() ? cir.extra[first + 1] : 0;
+                if (!valid_extra_range(cir, first,
+                                       static_cast<uint64_t>(field_count) * 2 +
+                                           2))
+                {
+                    error = instruction_error(index, "has invalid struct metadata");
+                    return false;
+                }
+                for (uint32_t field = 0; field < field_count; ++field)
+                {
+                    if (!valid_string(cir, cir.extra[first + 2 + field * 2]) ||
+                        !valid_string(cir, cir.extra[first + 3 + field * 2]))
+                    {
+                        error = instruction_error(index, "has an invalid struct field");
+                        return false;
+                    }
+                }
+                break;
+            }
+
             case Inst::Tag::br:
-                if (!valid_ref(cir, first))
+                if (!valid_ref(cir, first) ||
+                    !is_block_tag(cir.tag(InstRef::make(first))))
                 {
                     error = instruction_error(index, "references an invalid branch target");
                     return false;
@@ -250,6 +354,393 @@ namespace cora::cir
                 error = instruction_error(index, "has the invalid tag");
                 return false;
             }
+
+            if (!typed)
+            {
+                continue;
+            }
+
+            auto operand_type = [&](uint32_t operand) -> const TypeInfo &
+            {
+                return cir.type_info(cir.value_info_of(InstRef::make(operand)).type);
+            };
+
+            switch (tag)
+            {
+            case Inst::Tag::add:
+            case Inst::Tag::sub:
+            case Inst::Tag::mul:
+            case Inst::Tag::div:
+            case Inst::Tag::mod:
+            case Inst::Tag::bit_and:
+            case Inst::Tag::bit_or:
+            case Inst::Tag::bit_xor:
+            case Inst::Tag::shl:
+            case Inst::Tag::shr:
+            {
+                const TypeInfo &lhs = operand_type(first);
+                const TypeInfo &rhs = operand_type(second);
+                if (!same_or_unknown(lhs, rhs))
+                {
+                    error = instruction_error(index, "has mismatched operand types");
+                    return false;
+                }
+                if (tag != Inst::Tag::shl && tag != Inst::Tag::shr &&
+                    !is_numeric(lhs) && !is_unknown_type(lhs))
+                {
+                    error = instruction_error(index, "has non-numeric operands");
+                    return false;
+                }
+                if ((tag == Inst::Tag::shl || tag == Inst::Tag::shr) &&
+                    !is_integer(rhs) && !is_unknown_type(rhs))
+                {
+                    error = instruction_error(index, "has a non-integer shift amount");
+                    return false;
+                }
+                if (!same_or_unknown(result_type, lhs))
+                {
+                    error = instruction_error(index, "has an inconsistent result type");
+                    return false;
+                }
+                break;
+            }
+
+            case Inst::Tag::eq:
+            case Inst::Tag::neq:
+            case Inst::Tag::lt:
+            case Inst::Tag::lte:
+            case Inst::Tag::gt:
+            case Inst::Tag::gte:
+                if (!same_or_unknown(operand_type(first), operand_type(second)))
+                {
+                    error = instruction_error(index, "has mismatched comparison operands");
+                    return false;
+                }
+                if (!is_bool(result_type) && !is_unknown_type(result_type))
+                {
+                    error = instruction_error(index, "has a non-boolean comparison result");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::and_:
+            case Inst::Tag::or_:
+                if ((!is_bool(operand_type(first)) &&
+                     !is_unknown_type(operand_type(first))) ||
+                    (!is_bool(operand_type(second)) &&
+                     !is_unknown_type(operand_type(second))) ||
+                    (!is_bool(result_type) && !is_unknown_type(result_type)))
+                {
+                    error = instruction_error(index, "has non-boolean logical operands");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::neg:
+                if (!is_numeric(operand_type(first)) &&
+                    !is_unknown_type(operand_type(first)))
+                {
+                    error = instruction_error(index, "has a non-numeric operand");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::not_:
+                if (!is_bool(operand_type(first)) &&
+                    !is_unknown_type(operand_type(first)))
+                {
+                    error = instruction_error(index, "has a non-boolean operand");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::bit_not:
+                if (!is_integer(operand_type(first)) &&
+                    !is_unknown_type(operand_type(first)))
+                {
+                    error = instruction_error(index, "has a non-integer operand");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::load:
+            {
+                const ValueInfo &place = cir.value_info_of(InstRef::make(first));
+                if (!place.is_place && place.type != 0)
+                {
+                    error = instruction_error(index, "loads from a non-place value");
+                    return false;
+                }
+                if (!same_or_unknown(result_type, operand_type(first)))
+                {
+                    error = instruction_error(index, "has an inconsistent load type");
+                    return false;
+                }
+                break;
+            }
+
+            case Inst::Tag::store:
+            {
+                const ValueInfo &place = cir.value_info_of(InstRef::make(first));
+                if (!place.is_place && place.type != 0)
+                {
+                    error = instruction_error(index, "stores into a non-place value");
+                    return false;
+                }
+                if (!same_or_unknown(operand_type(first), operand_type(second)))
+                {
+                    error = instruction_error(index, "has mismatched store types");
+                    return false;
+                }
+                break;
+            }
+
+            case Inst::Tag::addr_of:
+            {
+                const ValueInfo &place = cir.value_info_of(InstRef::make(first));
+                if (!place.is_place && place.type != 0)
+                {
+                    error = instruction_error(index, "takes the address of a non-place value");
+                    return false;
+                }
+                if (!is_pointer(result_type) && !is_unknown_type(result_type))
+                {
+                    error = instruction_error(index, "has a non-pointer address result");
+                    return false;
+                }
+                if (is_pointer(result_type) &&
+                    !same_or_unknown(operand_type(first),
+                                     cir.type_info(result_type.element)))
+                {
+                    error = instruction_error(index, "has an inconsistent address type");
+                    return false;
+                }
+                break;
+            }
+
+            case Inst::Tag::deref:
+                if (!is_pointer(operand_type(first)) &&
+                    !is_unknown_type(operand_type(first)))
+                {
+                    error = instruction_error(index, "dereferences a non-pointer value");
+                    return false;
+                }
+                if (is_pointer(operand_type(first)) &&
+                    !same_or_unknown(result_type,
+                                     cir.type_info(operand_type(first).element)))
+                {
+                    error = instruction_error(index, "has an inconsistent dereference type");
+                    return false;
+                }
+                if (!info.is_place && info.type != 0)
+                {
+                    error = instruction_error(index, "has a non-place dereference result");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::field_access:
+            {
+                const ValueInfo &base = cir.value_info_of(InstRef::make(first));
+                if (!base.is_place && base.type != 0)
+                {
+                    error = instruction_error(index, "projects a field from a non-place value");
+                    return false;
+                }
+                const TypeInfo &base_type = cir.type_info(base.type);
+                if (base_type.kind != TypeKind::Struct &&
+                    !is_unknown_type(base_type))
+                {
+                    error = instruction_error(index, "projects a field from a non-struct value");
+                    return false;
+                }
+                if (base_type.kind == TypeKind::Struct)
+                {
+                    if (second >= base_type.fields.size())
+                    {
+                        error = instruction_error(index, "references an out-of-range field");
+                        return false;
+                    }
+                    if (!same_or_unknown(result_type,
+                                         cir.type_info(base_type.fields[second].type)))
+                    {
+                        error = instruction_error(index, "has an inconsistent field type");
+                        return false;
+                    }
+                }
+                if (!info.is_place && info.type != 0)
+                {
+                    error = instruction_error(index, "has a non-place field result");
+                    return false;
+                }
+                break;
+            }
+
+            case Inst::Tag::index:
+            {
+                const ValueInfo &base = cir.value_info_of(InstRef::make(first));
+                if (!base.is_place && base.type != 0)
+                {
+                    error = instruction_error(index, "indexes a non-place value");
+                    return false;
+                }
+                const TypeInfo &base_type = cir.type_info(base.type);
+                if ((base_type.kind == TypeKind::Array ||
+                     base_type.kind == TypeKind::Slice ||
+                     base_type.kind == TypeKind::Pointer) &&
+                    !same_or_unknown(result_type,
+                                     cir.type_info(base_type.element)))
+                {
+                    error = instruction_error(index, "has an inconsistent element type");
+                    return false;
+                }
+                if (!is_integer(operand_type(second)) &&
+                    !is_unknown_type(operand_type(second)))
+                {
+                    error = instruction_error(index, "has a non-integer index");
+                    return false;
+                }
+                if (!info.is_place && info.type != 0)
+                {
+                    error = instruction_error(index, "has a non-place index result");
+                    return false;
+                }
+                break;
+            }
+
+            case Inst::Tag::aggregate_init:
+                if (result_type.kind == TypeKind::Array)
+                {
+                    if (result_type.length != 0 && result_type.length != second)
+                    {
+                        error = instruction_error(index, "has an inconsistent array length");
+                        return false;
+                    }
+                    for (uint32_t item = 0; item < second; ++item)
+                    {
+                        if (!same_or_unknown(cir.type_info(result_type.element),
+                                             operand_type(cir.extra[first + item])))
+                        {
+                            error = instruction_error(index, "has a mismatched array element");
+                            return false;
+                        }
+                    }
+                }
+                else if (result_type.kind == TypeKind::Struct)
+                {
+                    if (second != result_type.fields.size())
+                    {
+                        error = instruction_error(index, "has an inconsistent struct field count");
+                        return false;
+                    }
+                    for (uint32_t item = 0; item < second; ++item)
+                    {
+                        if (!same_or_unknown(
+                                cir.type_info(result_type.fields[item].type),
+                                operand_type(cir.extra[first + item])))
+                        {
+                            error = instruction_error(index, "has a mismatched struct field");
+                            return false;
+                        }
+                    }
+                }
+                break;
+
+            case Inst::Tag::call:
+                if (is_pointer(operand_type(first)) &&
+                    cir.type_info(operand_type(first).element).kind ==
+                        TypeKind::Function)
+                {
+                    const TypeInfo &callee =
+                        cir.type_info(operand_type(first).element);
+                    if (callee.params.size() != second)
+                    {
+                        error = instruction_error(index, "has an inconsistent argument count");
+                        return false;
+                    }
+                    for (uint32_t item = 0; item < second; ++item)
+                    {
+                        if (!same_or_unknown(
+                                cir.type_info(callee.params[item]),
+                                operand_type(cir.extra[first + 1 + item])))
+                        {
+                            error = instruction_error(index, "has a mismatched argument type");
+                            return false;
+                        }
+                    }
+                    if (!same_or_unknown(result_type,
+                                         cir.type_info(callee.result)))
+                    {
+                        error = instruction_error(index, "has an inconsistent call result");
+                        return false;
+                    }
+                }
+                else if (operand_type(first).kind == TypeKind::Function)
+                {
+                    const TypeInfo &callee = operand_type(first);
+                    if (callee.params.size() != second)
+                    {
+                        error = instruction_error(index, "has an inconsistent argument count");
+                        return false;
+                    }
+                    for (uint32_t item = 0; item < second; ++item)
+                    {
+                        if (!same_or_unknown(
+                                cir.type_info(callee.params[item]),
+                                operand_type(cir.extra[first + 1 + item])))
+                        {
+                            error = instruction_error(index, "has a mismatched argument type");
+                            return false;
+                        }
+                    }
+                    if (!same_or_unknown(result_type,
+                                         cir.type_info(callee.result)))
+                    {
+                        error = instruction_error(index, "has an inconsistent call result");
+                        return false;
+                    }
+                }
+                break;
+
+            case Inst::Tag::condbr:
+                if (!is_bool(operand_type(cir.extra[first])) &&
+                    !is_unknown_type(operand_type(cir.extra[first])))
+                {
+                    error = instruction_error(index, "has a non-boolean condition");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::ret:
+                if (first != UINT32_MAX && info.type != 0 &&
+                    result_type.kind != TypeKind::Void &&
+                    result_type.kind != TypeKind::Unknown)
+                {
+                    // The function-return pass performs the precise check.
+                }
+                break;
+
+            case Inst::Tag::len:
+                if (!is_integer(result_type) && !is_unknown_type(result_type))
+                {
+                    error = instruction_error(index, "has a non-integer length result");
+                    return false;
+                }
+                break;
+
+            case Inst::Tag::cast:
+                if (cir.extra[first + 1] != info.type &&
+                    !same_or_unknown(cir.type_info(cir.extra[first + 1]),
+                                     result_type))
+                {
+                    error = instruction_error(index, "has an inconsistent cast type");
+                    return false;
+                }
+                break;
+
+            default:
+                break;
+            }
         }
 
         if (cir.source_file_name_offset != 0 &&
@@ -267,6 +758,129 @@ namespace cora::cir
                 return false;
             }
         }
+
+        if (!cir.validate_cfg(&error))
+        {
+            return false;
+        }
+
+        if (!typed)
+        {
+            return true;
+        }
+
+        // Check that every function's return instructions agree with its
+        // declared result type.
+        for (std::size_t index = 0; index < cir.size(); ++index)
+        {
+            const InstRef function_ref =
+                InstRef::make(static_cast<uint32_t>(index));
+            if (cir.tag(function_ref) != Inst::Tag::function)
+            {
+                continue;
+            }
+            const ValueInfo info = cir.value_info_of(function_ref);
+            const TypeInfo &function_type = cir.type_info(info.type);
+            if (function_type.kind != TypeKind::Function)
+            {
+                continue;
+            }
+            const TypeInfo &return_type =
+                cir.type_info(function_type.result);
+            const uint64_t data = cir.data_of(function_ref);
+            const uint32_t start = static_cast<uint32_t>(data);
+            const uint32_t body = cir.extra[start + 2];
+
+            std::unordered_set<uint32_t> visited;
+            std::function<bool(uint32_t)> check_block =
+                [&](uint32_t block_index) -> bool
+            {
+                if (block_index >= cir.size() ||
+                    !is_block_tag(cir.tag(InstRef::make(block_index))))
+                {
+                    error = "function body is not a block";
+                    return false;
+                }
+                if (!visited.insert(block_index).second)
+                {
+                    return true;
+                }
+                const uint64_t block_data =
+                    cir.data_of(InstRef::make(block_index));
+                const uint32_t block_start = static_cast<uint32_t>(block_data);
+                const uint32_t block_count = static_cast<uint32_t>(block_data >> 32);
+                for (uint32_t item = 0; item < block_count; ++item)
+                {
+                    const uint32_t child_index = cir.extra[block_start + item];
+                    const InstRef child = InstRef::make(child_index);
+                    switch (cir.tag(child))
+                    {
+                    case Inst::Tag::ret:
+                    {
+                        const uint64_t return_data = cir.data_of(child);
+                        const uint32_t value = static_cast<uint32_t>(return_data);
+                        if (return_type.kind == TypeKind::Void ||
+                            return_type.kind == TypeKind::Unknown)
+                        {
+                            continue;
+                        }
+                        if (value == UINT32_MAX)
+                        {
+                            error = "return is missing a value";
+                            return false;
+                        }
+                        const TypeInfo &value_type =
+                            cir.type_info(cir.value_info_of(child).type == 0
+                                              ? 0
+                                              : cir.value_info_of(InstRef::make(value)).type);
+                        if (!same_or_unknown(return_type, value_type))
+                        {
+                            error = "return value type does not match the function result";
+                            return false;
+                        }
+                        break;
+                    }
+                    case Inst::Tag::block:
+                    case Inst::Tag::loop:
+                        if (!check_block(child_index))
+                        {
+                            return false;
+                        }
+                        break;
+                    case Inst::Tag::condbr:
+                    {
+                        const uint32_t cond_start =
+                            static_cast<uint32_t>(cir.data_of(child));
+                        if (!check_block(cir.extra[cond_start + 1]) ||
+                            !check_block(cir.extra[cond_start + 2]))
+                        {
+                            return false;
+                        }
+                        break;
+                    }
+                    case Inst::Tag::br:
+                    {
+                        const uint32_t target =
+                            static_cast<uint32_t>(cir.data_of(child));
+                        if (!check_block(target))
+                        {
+                            return false;
+                        }
+                        break;
+                    }
+                    default:
+                        break;
+                    }
+                }
+                return true;
+            };
+
+            if (!check_block(body))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
