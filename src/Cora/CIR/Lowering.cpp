@@ -185,8 +185,10 @@ namespace cora::cir
         scopes_.clear();
         scopes_.emplace_back();
         std::vector<InstRef> params;
+        std::vector<InstRef> parameter_stores;
         const ast::IndexList ast_params = ast_.parameters(fn_node);
         params.reserve(ast_params.size());
+        parameter_stores.reserve(ast_params.size());
         for (AstNode::NIndex param_node : ast_params)
         {
             const AstNode &param = ast_.node(param_node);
@@ -202,15 +204,19 @@ namespace cora::cir
                                                      src_loc(param_node));
             const InstRef slot = builder_.alloca_slot(param_name, type,
                                                       src_loc(param_node));
-            (void)builder_.store(slot, param_ref, src_loc(param_node));
+            parameter_stores.push_back(
+                builder_.store(slot, param_ref, src_loc(param_node)));
             scopes_.back().emplace(std::string(param_name), slot);
             params.push_back(param_ref);
         }
 
         const InstRef body = lower_block(fn.data.fn_decl.body);
+        parameter_stores.push_back(body);
+        const InstRef complete_body = builder_.block(parameter_stores,
+                                                     src_loc(fn_node));
         const std::string_view return_type_name =
             type_name(ast_.returnType(fn_node));
-        (void)builder_.function(name, return_type_name, params, body,
+        (void)builder_.function(name, return_type_name, params, complete_body,
                                 src_loc(fn_node));
         scopes_.clear();
     }
@@ -231,6 +237,8 @@ namespace cora::cir
         case AstNode::Tag::IfSimple:
         case AstNode::Tag::IfFull:
             return lower_if(node);
+        case AstNode::Tag::ForC:
+            return lower_for(node);
         default:
             throw LoweringError(std::string("unsupported statement in CIR lowering: ") +
                                 ast::tagName(ast_.tag(node)));
@@ -280,29 +288,25 @@ namespace cora::cir
         }
         const std::string_view type = type_name(decl.data.let_decl.type);
         const InstRef slot = builder_.alloca_slot(name, type, src_loc(node));
+        InstRef result = slot;
         if (decl.data.let_decl.init != AstNode::NNull)
         {
             const InstRef init = lower_expr(decl.data.let_decl.init);
-            (void)builder_.store(slot, init, src_loc(node));
+            result = builder_.store(slot, init, src_loc(node));
         }
         if (scopes_.empty())
         {
             scopes_.emplace_back();
         }
         scopes_.back().insert_or_assign(std::string(name), slot);
-        return slot;
+        return result;
     }
 
     InstRef Lowerer::lower_assign(AstNode::NIndex node)
     {
         const AstNode &assignment = ast_.node(node);
         const AstNode::NIndex lhs = assignment.data.node_and_node.lhs;
-        if (ast_.tag(lhs) != AstNode::Tag::Identifier)
-        {
-            throw LoweringError("CIR assignment currently requires a local variable");
-        }
-
-        const InstRef place = get_var(lhs);
+        const InstRef place = lower_place(lhs);
         InstRef value = lower_expr(assignment.data.node_and_node.rhs);
         const TokenTag op = ast_.token(assignment.main_token).tag;
         if (op != TokenTag::T_ASSIGN)
@@ -351,6 +355,79 @@ namespace cora::cir
         const InstRef then_block = lower_body(then_node);
         const InstRef else_block = lower_body(else_node);
         return builder_.condbr(condition, then_block, else_block, src_loc(node));
+    }
+
+    InstRef Lowerer::lower_for(AstNode::NIndex node)
+    {
+        const auto &loop = ast_.data(node).for_c;
+        const ast::IndexList parts = ast_.extra(loop.parts, loop.part_count);
+        if (parts.size() != 3)
+        {
+            throw LoweringError("C-style for loop must contain init, condition, and step parts");
+        }
+
+        scopes_.emplace_back();
+        std::vector<InstRef> outer_body;
+        const AstNode::NIndex init_node = parts[0];
+        if (init_node != AstNode::NNull)
+        {
+            outer_body.push_back(lower_stmt(init_node));
+        }
+
+        const AstNode::NIndex condition_node = parts[1];
+        const InstRef condition =
+            condition_node == AstNode::NNull
+                ? builder_.bool_lit(true, src_loc(node))
+                : lower_expr(condition_node);
+
+        const AstNode::NIndex body_node = loop.body;
+        const AstNode::NIndex step_node = parts[2];
+        std::vector<InstRef> iteration;
+        if (ast_.tag(body_node) == AstNode::Tag::Block)
+        {
+            scopes_.emplace_back();
+            const auto &block = ast_.data(body_node).extra_data;
+            const ast::IndexList statements =
+                ast_.extra(block.at, block.count);
+            iteration.reserve(statements.size() + 1);
+            for (AstNode::NIndex statement : statements)
+            {
+                iteration.push_back(lower_stmt(statement));
+            }
+            if (step_node != AstNode::NNull)
+            {
+                iteration.push_back(ast_.tag(step_node) == AstNode::Tag::Assign
+                                        ? lower_assign(step_node)
+                                        : lower_expr(step_node));
+            }
+            scopes_.pop_back();
+        }
+        else
+        {
+            if (body_node != AstNode::NNull)
+            {
+                iteration.push_back(lower_stmt(body_node));
+            }
+            if (step_node != AstNode::NNull)
+            {
+                iteration.push_back(ast_.tag(step_node) == AstNode::Tag::Assign
+                                        ? lower_assign(step_node)
+                                        : lower_expr(step_node));
+            }
+        }
+
+        const InstRef iteration_block =
+            builder_.block(iteration, src_loc(body_node));
+        const InstRef exit_block = builder_.block({}, src_loc(node));
+        const InstRef branch =
+            builder_.condbr(condition, iteration_block, exit_block, src_loc(node));
+        const InstRef loop_body[] = {condition, branch};
+        const InstRef loop_inst =
+            builder_.loop(loop_body, src_loc(node));
+        outer_body.push_back(loop_inst);
+        const InstRef result = builder_.block(outer_body, src_loc(node));
+        scopes_.pop_back();
+        return result;
     }
 
     InstRef Lowerer::lower_return(AstNode::NIndex node)
@@ -447,6 +524,31 @@ namespace cora::cir
     InstRef Lowerer::lower_unary(AstNode::NIndex node)
     {
         const TokenTag op = ast_.token(ast_.mainToken(node)).tag;
+        const AstNode::NIndex operand = ast_.data(node).lhs;
+        if (op == TokenTag::T_BITAND)
+        {
+            return builder_.unary_op(Inst::Tag::addr_of,
+                                     lower_place(operand), src_loc(node));
+        }
+        if (op == TokenTag::T_MUL)
+        {
+            const InstRef pointer = lower_expr(operand);
+            const InstRef place =
+                builder_.unary_op(Inst::Tag::deref, pointer, src_loc(node));
+            return builder_.load(place, src_loc(node));
+        }
+        if (op == TokenTag::T_INC || op == TokenTag::T_DEC)
+        {
+            const InstRef place = lower_place(operand);
+            const InstRef current = builder_.load(place, src_loc(node));
+            const InstRef one = builder_.int_lit(1, src_loc(node));
+            const InstRef updated =
+                builder_.bin_op(op == TokenTag::T_INC ? Inst::Tag::add
+                                                      : Inst::Tag::sub,
+                                current, one, src_loc(node));
+            (void)builder_.store(place, updated, src_loc(node));
+            return updated;
+        }
         Inst::Tag cir_op;
         switch (op)
         {
@@ -462,8 +564,7 @@ namespace cora::cir
         default:
             throw LoweringError("unsupported unary operator in CIR lowering");
         }
-        return builder_.unary_op(cir_op, lower_expr(ast_.data(node).lhs),
-                                 src_loc(node));
+        return builder_.unary_op(cir_op, lower_expr(operand), src_loc(node));
     }
 
     InstRef Lowerer::lower_call(AstNode::NIndex node)
@@ -488,6 +589,26 @@ namespace cora::cir
         }
         return builder_.symbol(ast_.tokenText(ast_.mainToken(node)),
                                src_loc(node));
+    }
+
+    InstRef Lowerer::lower_place(AstNode::NIndex node)
+    {
+        if (ast_.tag(node) == AstNode::Tag::Identifier)
+        {
+            const InstRef place = get_var(node);
+            if (!place.valid())
+            {
+                throw LoweringError("assignment refers to an unknown local variable");
+            }
+            return place;
+        }
+        if (ast_.tag(node) == AstNode::Tag::Unary &&
+            ast_.token(ast_.mainToken(node)).tag == TokenTag::T_MUL)
+        {
+            return builder_.unary_op(
+                Inst::Tag::deref, lower_expr(ast_.data(node).lhs), src_loc(node));
+        }
+        throw LoweringError("CIR assignment target is not a supported place");
     }
 
     LazySrcLoc Lowerer::src_loc(AstNode::NIndex node) const

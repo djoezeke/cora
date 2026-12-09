@@ -37,6 +37,7 @@ namespace cora::cir
         InstRef lower_let(ast::Node::NIndex node);
         InstRef lower_assign(ast::Node::NIndex node);
         InstRef lower_if(ast::Node::NIndex node);
+        InstRef lower_for(ast::Node::NIndex node);
         InstRef lower_return(ast::Node::NIndex node);
 
         InstRef lower_expr(ast::Node::NIndex node);
@@ -45,6 +46,7 @@ namespace cora::cir
         InstRef lower_unary(ast::Node::NIndex node);
         InstRef lower_call(ast::Node::NIndex node);
         InstRef lower_identifier(ast::Node::NIndex node);
+        InstRef lower_place(ast::Node::NIndex node);
 
         [[nodiscard]] LazySrcLoc src_loc(ast::Node::NIndex node) const;
         [[nodiscard]] InstRef get_var(ast::Node::NIndex ident_node) const;

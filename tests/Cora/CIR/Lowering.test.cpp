@@ -1,5 +1,6 @@
 #include <Cora/AST/AST.h>
 #include <Cora/CIR/CIR.h>
+#include <Cora/CIR/Printer.h>
 #include <Cora/CIR/Reader.h>
 #include <Cora/CIR/Verifier.h>
 #include <Cora/CIR/Writer.h>
@@ -79,4 +80,60 @@ TEST_CASE("CIR interned strings remain stable across growth and serialization",
     REQUIRE(restored.intern_string("first") == first);
     REQUIRE(restored.intern_string("") == empty);
     REQUIRE(restored.null_terminated_string(first) == "first");
+}
+
+TEST_CASE("basic.cora lowers and driver prints CIR",
+          "[cir][lowering][driver][basic]")
+{
+    const std::string path =
+        std::string(CORA_SOURCE_DIR) + "/example/basic.cora";
+    std::ifstream input(path, std::ios::binary);
+    REQUIRE(input.good());
+    const std::string source{std::istreambuf_iterator<char>(input),
+                             std::istreambuf_iterator<char>()};
+
+    cora::ast::AST ast;
+    cora::cir::CIR cir;
+    std::string error;
+    REQUIRE(cora::driver::Driver::lower_source(source, ast, cir, error));
+    REQUIRE(error.empty());
+
+    std::size_t functions = 0;
+    std::size_t loops = 0;
+    std::size_t branches = 0;
+    std::size_t calls = 0;
+    std::size_t address_ofs = 0;
+    std::size_t dereferences = 0;
+    for (const auto tag : cir.tags)
+    {
+        functions += tag == cora::cir::Inst::Tag::function;
+        loops += tag == cora::cir::Inst::Tag::loop;
+        branches += tag == cora::cir::Inst::Tag::condbr;
+        calls += tag == cora::cir::Inst::Tag::call;
+        address_ofs += tag == cora::cir::Inst::Tag::addr_of;
+        dereferences += tag == cora::cir::Inst::Tag::deref;
+    }
+    REQUIRE(functions == 2);
+    REQUIRE(loops == 1);
+    REQUIRE(branches >= 2);
+    REQUIRE(calls == 1);
+    REQUIRE(address_ofs == 1);
+    REQUIRE(dereferences == 1);
+
+    std::ostringstream printed_cir;
+    cora::cir::Printer::print(cir, printed_cir);
+    REQUIRE(printed_cir.str().find("= loop") != std::string::npos);
+    REQUIRE(printed_cir.str().find("= addr_of") != std::string::npos);
+    REQUIRE(printed_cir.str().find("= deref") != std::string::npos);
+    REQUIRE(printed_cir.str().find("= call") != std::string::npos);
+
+    char executable[] = "cora";
+    std::string path_arg = path;
+    char *argv[] = {executable, path_arg.data()};
+    std::ostringstream driver_output;
+    std::ostringstream driver_error;
+    REQUIRE(cora::driver::Driver{}.run(2, argv, driver_output, driver_error) == 0);
+    REQUIRE(driver_error.str().empty());
+    REQUIRE(driver_output.str().find("; CIR") != std::string::npos);
+    REQUIRE(driver_output.str().find("= function") != std::string::npos);
 }

@@ -1,5 +1,6 @@
 #include <Cora/AST/AST.h>
 #include <Cora/CIR/Lowering.h>
+#include <Cora/CIR/Printer.h>
 #include <Cora/CIR/Verifier.h>
 #include <Cora/Driver/Driver.h>
 #include <Cora/Lexer/Lexer.h>
@@ -87,8 +88,9 @@ namespace cora::driver
             }
             return 1;
         }
-        out << "Lowered " << path << " to " << cir.size()
+        out << "; Lowered " << path << " to " << cir.size()
             << " CIR instructions.\n";
+        cir::Printer::print(cir, out);
 
         return 0;
     }
