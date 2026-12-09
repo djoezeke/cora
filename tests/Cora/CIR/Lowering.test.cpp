@@ -27,7 +27,8 @@ TEST_CASE("hello.cora lowers from source through AST to CIR",
     cora::ast::AST ast;
     cora::cir::CIR cir;
     std::string error;
-    REQUIRE(cora::driver::Driver::lower_source(source, ast, cir, error));
+    REQUIRE(cora::driver::Driver::lower_source(source, ast, cir, error,
+                                               "hello.cora"));
     REQUIRE(error.empty());
     REQUIRE_FALSE(ast.hasErrors());
     REQUIRE(cir.invariants_hold());
@@ -42,7 +43,8 @@ TEST_CASE("hello.cora lowers from source through AST to CIR",
     bool has_source_location = false;
     for (std::size_t index = 0; index < cir.size(); ++index)
     {
-        const auto tag = cir.tags[index];
+        const auto tag =
+            cir.tag(cora::cir::InstRef::make(static_cast<uint32_t>(index)));
         functions += tag == cora::cir::Inst::Tag::function;
         additions += tag == cora::cir::Inst::Tag::add;
         returns += tag == cora::cir::Inst::Tag::ret;
@@ -52,12 +54,23 @@ TEST_CASE("hello.cora lowers from source through AST to CIR",
     REQUIRE(additions == 1);
     REQUIRE(returns == 1);
     REQUIRE(has_source_location);
+    REQUIRE(cir.source_file_id == 1);
+    REQUIRE(cir.source_file_name() == "hello.cora");
 }
 
 TEST_CASE("CIR interned strings remain stable across growth and serialization",
           "[cir][strings][serialization]")
 {
     cora::cir::CIR cir;
+    cir.reserve(8, 16, 1024);
+    const auto instruction_capacity = cir.instructions.capacity();
+    const auto extra_capacity = cir.extra.capacity();
+    const auto string_capacity = cir.string_bytes.capacity();
+    const auto source_capacity = cir.source_locations.capacity();
+    cir.set_source_file(7, "test.cora");
+    const auto instruction = cir.push_with_src(
+        cora::cir::Inst::Tag::int_literal, 17,
+        cora::cir::LazySrcLoc::byte_abs(42));
     const uint32_t first = cir.intern_string("first");
     for (int index = 0; index < 64; ++index)
     {
@@ -69,14 +82,48 @@ TEST_CASE("CIR interned strings remain stable across growth and serialization",
     REQUIRE(empty != 0);
     REQUIRE(cir.null_terminated_string(first) == "first");
     REQUIRE(cir.null_terminated_string(empty).empty());
+    REQUIRE(cir.instructions.capacity() == instruction_capacity);
+    REQUIRE(cir.extra.capacity() == extra_capacity);
+    REQUIRE(cir.string_bytes.capacity() == string_capacity);
+    REQUIRE(cir.source_locations.capacity() == source_capacity);
 
     std::stringstream serialized(std::ios::in | std::ios::out |
                                  std::ios::binary);
     cora::cir::Writer::write(cir, serialized);
+    const std::string image = serialized.str();
+    const auto bytes = std::span<const std::byte>(
+        reinterpret_cast<const std::byte *>(image.data()), image.size());
+    const auto view = cora::cir::Reader::view(bytes);
+    REQUIRE(view.has_value());
+    REQUIRE(view->size() == cir.size());
+    REQUIRE(view->tag(instruction) == cora::cir::Inst::Tag::int_literal);
+    REQUIRE(view->data_of(instruction) == 17);
+    REQUIRE(view->source_file_id() == 7);
+    REQUIRE(view->null_terminated_string(first) == "first");
+    REQUIRE(view->null_terminated_string(first).data() ==
+            image.data() + 36 + cir.size() * sizeof(cora::cir::PackedInst) +
+                cir.extra.size() * sizeof(uint32_t) + first);
+    REQUIRE(view->get_src(instruction.index)->abs == 42);
+    REQUIRE_FALSE(cora::cir::Reader::view(bytes.first(bytes.size() - 1)));
+
+    std::string invalid_image = image;
+    invalid_image[4] = 3;
+    const auto invalid_bytes = std::span<const std::byte>(
+        reinterpret_cast<const std::byte *>(invalid_image.data()),
+        invalid_image.size());
+    REQUIRE_FALSE(cora::cir::Reader::view(invalid_bytes));
+
     cora::cir::CIR restored;
     cora::cir::Reader::read(restored, serialized);
 
     REQUIRE(restored.invariants_hold());
+    REQUIRE(restored.source_file_id == 7);
+    REQUIRE(restored.source_file_name() == "test.cora");
+    REQUIRE(restored.get_src(instruction.index)->abs == 42);
+    REQUIRE(restored.resolve_src(instruction.index, cora::cir::Decl{}).file_id ==
+            7);
+    REQUIRE(restored.resolve_src(instruction.index, cora::cir::Decl{})
+                .byte_offset == 42);
     REQUIRE(restored.intern_string("first") == first);
     REQUIRE(restored.intern_string("") == empty);
     REQUIRE(restored.null_terminated_string(first) == "first");
@@ -104,8 +151,10 @@ TEST_CASE("basic.cora lowers and driver prints CIR",
     std::size_t calls = 0;
     std::size_t address_ofs = 0;
     std::size_t dereferences = 0;
-    for (const auto tag : cir.tags)
+    for (std::size_t index = 0; index < cir.size(); ++index)
     {
+        const auto tag =
+            cir.tag(cora::cir::InstRef::make(static_cast<uint32_t>(index)));
         functions += tag == cora::cir::Inst::Tag::function;
         loops += tag == cora::cir::Inst::Tag::loop;
         branches += tag == cora::cir::Inst::Tag::condbr;
@@ -136,4 +185,5 @@ TEST_CASE("basic.cora lowers and driver prints CIR",
     REQUIRE(driver_error.str().empty());
     REQUIRE(driver_output.str().find("; CIR") != std::string::npos);
     REQUIRE(driver_output.str().find("= function") != std::string::npos);
+    REQUIRE(driver_output.str().find(path) != std::string::npos);
 }

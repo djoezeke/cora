@@ -22,7 +22,8 @@ namespace cora::driver
     public:
         [[nodiscard]] static bool lower_source(std::string_view source,
                                                ast::AST &ast, cir::CIR &cir,
-                                               std::string &error);
+                                               std::string &error,
+                                               std::string_view source_name = {});
 
         int run(int argc, char **argv, std::ostream &out,
                 std::ostream &err) const;

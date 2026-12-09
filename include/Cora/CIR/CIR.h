@@ -1,11 +1,10 @@
 // ============================================================================
 // Cora CIR — Compiler Intermediate Representation
 // ============================================================================
-// Redesigned to mirror Zig's ZIR:
-//   1. Structure-of-Arrays (SoA) instruction storage.
-//   2. Fixed 9-byte logical instructions (1B tag + 8B data).
-//   3. String interning via a flat `string_bytes` pool + 32-bit offsets.
-//   4. Lazy source tracking via `LazySrcLoc` in a sparse side-table.
+// CIR storage uses:
+//   1. Packed 9-byte instruction records (1B tag + 8B data).
+//   2. String interning via a flat `string_bytes` pool + 32-bit offsets.
+//   3. Packed per-instruction lazy source records and file metadata.
 // ============================================================================
 #ifndef CORA_CIR_CIR_H
 #define CORA_CIR_CIR_H
@@ -16,9 +15,9 @@
 #include <cstring>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace cora::cir
@@ -30,7 +29,7 @@ namespace cora::cir
     class CIR;
 
     // ---------------------------------------------------------------------------
-    // Instruction reference — a stable index into the SoA arrays.
+    // Instruction reference — a stable index into the packed instruction array.
     // ---------------------------------------------------------------------------
     struct InstRef
     {
@@ -106,6 +105,24 @@ namespace cora::cir
         static const char *tag_name(Tag tag) noexcept;
     };
 
+#pragma pack(push, 1)
+    struct PackedInst
+    {
+        Inst::Tag tag = Inst::Tag::invalid;
+        Inst::Data data = 0;
+    };
+
+    struct PackedLazySrcLoc
+    {
+        uint8_t tag = 0;
+        uint32_t payload = 0;
+    };
+#pragma pack(pop)
+
+    static_assert(sizeof(PackedInst) == 9);
+    static_assert(sizeof(PackedLazySrcLoc) == 5);
+    static_assert(sizeof(Inst::Tag) == 1);
+
     // ---------------------------------------------------------------------------
     // Source-location tracking (mirrors Zig's LazySrcLoc / SrcLoc)
     // ---------------------------------------------------------------------------
@@ -127,8 +144,7 @@ namespace cora::cir
         uint32_t node_offset = 0; // base AST node offset of the declaration
     };
 
-    // Lazy source location — compact tagged union (≤ 5 bytes).
-    // Most instructions store Tag::Unneeded (nothing at all, via sparse map).
+    // Lazy source location; CIR stores it in a packed 5-byte record.
     struct LazySrcLoc
     {
         enum class Tag : uint8_t
@@ -212,10 +228,8 @@ namespace cora::cir
     class CIR
     {
     public:
-        // ---- SoA instruction storage -----------------------------------------
-        // Each instruction is logically 9 bytes: 1 byte tag + 8 bytes data.
-        std::vector<Inst::Tag> tags;
-        std::vector<Inst::Data> data;
+        // Packed records are also the on-disk instruction representation.
+        std::vector<PackedInst> instructions;
 
         // Variable-length payloads (indices into `extra` are stored in `data`).
         std::vector<uint32_t> extra;
@@ -223,11 +237,12 @@ namespace cora::cir
         // Interned string pool. Index 0 is reserved as "no string".
         std::vector<uint8_t> string_bytes;
 
-        // Hash buckets point into the intern pool without retaining unstable views.
-        std::unordered_map<std::size_t, std::vector<uint32_t>> string_table;
+        // One 5-byte lazy source record per instruction; Unneeded is the sentinel.
+        std::vector<PackedLazySrcLoc> source_locations;
 
-        // Sparse LazySrcLoc side-table.
-        std::unordered_map<uint32_t, LazySrcLoc> lazy_src_locs;
+        // Source identity and path are shared by all instruction locations.
+        uint32_t source_file_id = 0;
+        uint32_t source_file_name_offset = 0;
 
         // ---- construction ----------------------------------------------------
         CIR();
@@ -240,10 +255,12 @@ namespace cora::cir
         // ---- instruction emission -------------------------------------------
         InstRef push(Inst::Tag tag, Inst::Data d);
         InstRef push_with_src(Inst::Tag tag, Inst::Data d, LazySrcLoc src);
+        void reserve(size_t instruction_count, size_t extra_count,
+                     size_t string_bytes_count);
 
         // ---- accessors -------------------------------------------------------
-        size_t size() const noexcept { return tags.size(); }
-        bool empty() const noexcept { return tags.empty(); }
+        size_t size() const noexcept { return instructions.size(); }
+        bool empty() const noexcept { return instructions.empty(); }
         Inst::Tag tag(InstRef ref) const;
         Inst::Data data_of(InstRef ref) const;
 
@@ -260,7 +277,6 @@ namespace cora::cir
         // ---- string interning -----------------------------------------------
         // Returns a 32-bit offset into `string_bytes`. Strings are null-terminated.
         uint32_t intern_string(std::string_view s);
-        void rebuild_string_table();
 
         // Null-terminated access (Zig's default reference style).
         std::string_view null_terminated_string(uint32_t start) const;
@@ -274,13 +290,47 @@ namespace cora::cir
         }
 
         // ---- lazy source tracking -------------------------------------------
+        void set_source_file(uint32_t file_id, std::string_view file_name);
+        std::string_view source_file_name() const;
         void set_src(uint32_t inst_index, LazySrcLoc loc);
         std::optional<LazySrcLoc> get_src(uint32_t inst_index) const;
         SrcLoc resolve_src(uint32_t inst_index, const Decl &decl) const;
 
         // ---- debugging / sanity ---------------------------------------------
-        // Asserts that the SoA arrays are the same length.
+        // Checks packed instruction and source-location storage invariants.
         bool invariants_hold() const noexcept;
+    };
+
+    // Borrowed, allocation-free access to a complete CIR disk image. The image
+    // must outlive the view; open() validates its layout without copying it.
+    class CIRView
+    {
+    public:
+        static std::optional<CIRView> open(std::span<const std::byte> bytes) noexcept;
+
+        size_t size() const noexcept { return instruction_count_; }
+        uint32_t source_file_id() const noexcept { return source_file_id_; }
+        uint32_t source_file_name_offset() const noexcept
+        {
+            return source_file_name_offset_;
+        }
+        Inst::Tag tag(InstRef ref) const;
+        Inst::Data data_of(InstRef ref) const;
+        uint32_t extra_at(uint32_t index) const;
+        std::string_view null_terminated_string(uint32_t offset) const;
+        std::optional<LazySrcLoc> get_src(uint32_t instruction_index) const;
+
+    private:
+        std::span<const std::byte> bytes_;
+        uint32_t instruction_count_ = 0;
+        uint32_t extra_count_ = 0;
+        uint32_t string_bytes_count_ = 0;
+        uint32_t source_file_id_ = 0;
+        uint32_t source_file_name_offset_ = 0;
+        size_t instructions_offset_ = 0;
+        size_t extra_offset_ = 0;
+        size_t strings_offset_ = 0;
+        size_t source_locations_offset_ = 0;
     };
 
 } // namespace cora::cir

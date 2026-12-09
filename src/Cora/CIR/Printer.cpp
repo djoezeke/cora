@@ -44,8 +44,9 @@ namespace cora::cir
         out << "; CIR\n";
         for (std::size_t index = 0; index < cir.size(); ++index)
         {
-            const Inst::Tag tag = cir.tags[index];
-            const uint64_t data = cir.data[index];
+            const InstRef ref = InstRef::make(static_cast<uint32_t>(index));
+            const Inst::Tag tag = cir.tag(ref);
+            const uint64_t data = cir.data_of(ref);
             const uint32_t first = static_cast<uint32_t>(data);
             const uint32_t second = static_cast<uint32_t>(data >> 32);
 
@@ -180,7 +181,12 @@ namespace cora::cir
             {
                 if (src->tag == LazySrcLoc::Tag::ByteAbs)
                 {
-                    out << " ; byte " << src->abs;
+                    out << " ; ";
+                    if (!cir.source_file_name().empty())
+                    {
+                        out << std::quoted(cir.source_file_name()) << ':';
+                    }
+                    out << "byte " << src->abs;
                 }
             }
             out << '\n';

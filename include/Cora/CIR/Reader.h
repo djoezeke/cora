@@ -6,12 +6,16 @@
 
 namespace cora::cir
 {
-
-class Reader {
-public:
-    static void read(CIR& cir, std::istream& is);
-};
-
+    class Reader
+    {
+    public:
+        static void read(CIR &cir, std::istream &is);
+        static std::optional<CIRView>
+        view(std::span<const std::byte> bytes) noexcept
+        {
+            return CIRView::open(bytes);
+        }
+    };
 
 } // namespace cora::cir
 

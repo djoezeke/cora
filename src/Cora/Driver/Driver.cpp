@@ -15,8 +15,10 @@ namespace cora::driver
 {
 
     bool Driver::lower_source(std::string_view source, ast::AST &ast,
-                              cir::CIR &cir, std::string &error)
+                              cir::CIR &cir, std::string &error,
+                              std::string_view source_name)
     {
+        error.clear();
         ast.clear();
         ast.source.assign(source);
         ast.tokens = lexer::Lexer(ast.source).lex();
@@ -38,6 +40,10 @@ namespace cora::driver
         try
         {
             cir::Lowerer(ast, cir).lower();
+            if (!source_name.empty())
+            {
+                cir.set_source_file(1, source_name);
+            }
         }
         catch (const cir::LoweringError &lowering_error)
         {
@@ -79,7 +85,7 @@ namespace cora::driver
         ast::AST ast;
         cir::CIR cir;
         std::string error;
-        if (!lower_source(source, ast, cir, error))
+        if (!lower_source(source, ast, cir, error, path))
         {
             err << error;
             if (error.empty() || error.back() != '\n')

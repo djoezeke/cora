@@ -55,8 +55,9 @@ namespace cora::cir
 
         for (std::size_t index = 0; index < cir.size(); ++index)
         {
-            const Inst::Tag tag = cir.tags[index];
-            const uint64_t data = cir.data[index];
+            const InstRef ref = InstRef::make(static_cast<uint32_t>(index));
+            const Inst::Tag tag = cir.tag(ref);
+            const uint64_t data = cir.data_of(ref);
             const uint32_t first = static_cast<uint32_t>(data);
             const uint32_t second = static_cast<uint32_t>(data >> 32);
 
@@ -251,9 +252,16 @@ namespace cora::cir
             }
         }
 
-        for (const auto &[index, loc] : cir.lazy_src_locs)
+        if (cir.source_file_name_offset != 0 &&
+            !valid_string(cir, cir.source_file_name_offset))
         {
-            if (index >= cir.size() || loc.is_unneeded())
+            error = "CIR source file name is invalid";
+            return false;
+        }
+        for (std::size_t index = 0; index < cir.size(); ++index)
+        {
+            const auto loc = cir.get_src(static_cast<uint32_t>(index));
+            if (loc && loc->is_unneeded())
             {
                 error = "CIR source-location table contains an invalid entry";
                 return false;

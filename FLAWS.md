@@ -28,17 +28,23 @@ optimization, or machine-code generation.
 - **Literal decoding is incomplete.** Escape processing only covers a small
   subset, and character literals are limited to one byte. Numeric suffixes,
   arbitrary precision, and target-specific widths are not represented.
-- **The “9-byte instruction” is logical, not physical.** Instructions are
-  stored in two vectors (`tags` and `data`), and the rest of the CIR uses
-  separate payload arrays and side tables. This is SoA storage, not a packed
-  serialized instruction stream.
-- **Source locations depend on an external declaration context.** The CIR
-  side-table stores byte offsets but not file identities. Diagnostic consumers
-  must retain the correct AST/source manager and declaration context.
-- **Serialization is not yet a portable interchange format.** The reader and
-  writer serialize native scalar representations; they need explicit byte
-  order, bounded length checks, and compatibility/version tests before CIR
-  files can be treated as durable cross-platform artifacts.
+- **CIR records are now physically packed, but payloads remain separate.**
+  Instructions are contiguous 9-byte records, with variable payloads, strings,
+  and 5-byte lazy source records in separate indexed sections. The owning
+  representation uses vectors; reserve adequate capacity before emission to
+  avoid growth allocations.
+- **Mapped access is read-only and borrowed.** `CIRView` validates and reads a
+  complete serialized image without copying or allocating, but the caller must
+  keep the backing memory mapped/alive. The owning `Reader::read` still copies
+  sections into vectors.
+- **The disk format is versioned little-endian.** The writer and owning reader
+  currently require a little-endian host. `CIRView` decodes the wire format
+  explicitly, but the format still needs compatibility tests across compiler
+  versions and architectures before cache files are treated as durable.
+- **Source file identity is module-level.** CIR stores a file ID, path string,
+  and per-instruction lazy location record. Multi-file modules and richer
+  spans (end offsets, macro expansion/include provenance) need a file table and
+  expanded source metadata.
 
 ## Recommended next steps
 
@@ -53,7 +59,7 @@ optimization, or machine-code generation.
    source-to-CIR tests for each grammar construct.
 5. Centralize literal decoding and preserve arbitrary Unicode scalar values and
    numeric suffix/type information.
-6. Make source file identity and byte ranges part of CIR source metadata, then
-   validate diagnostics against multi-file inputs.
-7. Version serialization as an explicit portable format and fuzz malformed
-   input handling before enabling cache reuse.
+6. Generalize the module-level source identity into a multi-file table and
+   preserve end offsets, macro expansion, and include provenance.
+7. Add mapped-file integration, cross-architecture serialization tests, and
+   malformed-image fuzzing before enabling cache reuse.

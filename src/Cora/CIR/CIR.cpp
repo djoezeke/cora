@@ -1,12 +1,52 @@
 #include <Cora/CIR/CIR.h>
 
-#include <array>
-#include <functional>
 #include <limits>
 #include <stdexcept>
 
 namespace cora::cir
 {
+    namespace
+    {
+        constexpr size_t kDiskHeaderSize = 36;
+
+        uint32_t read_u32_le(const std::byte *bytes) noexcept
+        {
+            return std::to_integer<uint32_t>(bytes[0]) |
+                   (std::to_integer<uint32_t>(bytes[1]) << 8) |
+                   (std::to_integer<uint32_t>(bytes[2]) << 16) |
+                   (std::to_integer<uint32_t>(bytes[3]) << 24);
+        }
+
+        uint64_t read_u64_le(const std::byte *bytes) noexcept
+        {
+            uint64_t value = 0;
+            for (unsigned int index = 0; index < 8; ++index)
+            {
+                value |= static_cast<uint64_t>(
+                             std::to_integer<uint8_t>(bytes[index]))
+                         << (index * 8);
+            }
+            return value;
+        }
+
+        bool valid_string_offset(std::span<const std::byte> bytes,
+                                 size_t strings_offset, uint32_t strings_size,
+                                 uint32_t offset) noexcept
+        {
+            if (offset >= strings_size)
+            {
+                return false;
+            }
+            for (uint32_t index = offset; index < strings_size; ++index)
+            {
+                if (bytes[strings_offset + index] == std::byte{0})
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    } // namespace
 
     // ===========================================================================
     // Inst::tag_name
@@ -158,13 +198,13 @@ namespace cora::cir
     // ===========================================================================
     InstRef CIR::push(Inst::Tag tag, Inst::Data d)
     {
-        if (tags.size() >= std::numeric_limits<uint32_t>::max())
+        if (instructions.size() >= std::numeric_limits<uint32_t>::max())
         {
             throw std::length_error("CIR instruction index limit exceeded");
         }
-        const uint32_t idx = static_cast<uint32_t>(tags.size());
-        tags.push_back(tag);
-        data.push_back(d);
+        const uint32_t idx = static_cast<uint32_t>(instructions.size());
+        instructions.push_back(PackedInst{tag, d});
+        source_locations.push_back(PackedLazySrcLoc{});
         return InstRef::make(idx);
     }
 
@@ -175,35 +215,46 @@ namespace cora::cir
         return ref;
     }
 
+    void CIR::reserve(size_t instruction_count, size_t extra_count,
+                      size_t string_bytes_count)
+    {
+        instructions.reserve(instruction_count);
+        source_locations.reserve(instruction_count);
+        extra.reserve(extra_count);
+        string_bytes.reserve(string_bytes_count);
+    }
+
     // ===========================================================================
     // CIR — accessors
     // ===========================================================================
     Inst::Tag CIR::tag(InstRef ref) const
     {
-        assert(ref.valid() && ref.index < tags.size() && "invalid InstRef");
-        return tags[ref.index];
+        assert(ref.valid() && ref.index < instructions.size() &&
+               "invalid InstRef");
+        return instructions[ref.index].tag;
     }
 
     Inst::Data CIR::data_of(InstRef ref) const
     {
-        assert(ref.valid() && ref.index < data.size() && "invalid InstRef");
-        return data[ref.index];
+        assert(ref.valid() && ref.index < instructions.size() &&
+               "invalid InstRef");
+        return instructions[ref.index].data;
     }
 
     bool CIR::valid_ref(InstRef ref) const noexcept
     {
-        return ref.valid() && ref.index < tags.size();
+        return ref.valid() && ref.index < instructions.size();
     }
 
     void CIR::clear()
     {
-        tags.clear();
-        data.clear();
+        instructions.clear();
+        source_locations.clear();
         extra.clear();
         string_bytes.clear();
         string_bytes.push_back('\0'); // restore sentinel
-        string_table.clear();
-        lazy_src_locs.clear();
+        source_file_id = 0;
+        source_file_name_offset = 0;
     }
 
     // ===========================================================================
@@ -261,17 +312,22 @@ namespace cora::cir
     // ===========================================================================
     uint32_t CIR::intern_string(std::string_view s)
     {
-        const std::size_t hash = std::hash<std::string_view>{}(s);
-        auto it = string_table.find(hash);
-        if (it != string_table.end())
+        for (uint32_t start = 1; start < string_bytes.size();)
         {
-            for (uint32_t offset : it->second)
+            uint32_t end = start;
+            while (end < string_bytes.size() && string_bytes[end] != '\0')
             {
-                if (null_terminated_string(offset) == s)
-                {
-                    return offset;
-                }
+                ++end;
             }
+            if (end == string_bytes.size())
+            {
+                throw std::runtime_error("unterminated string in CIR string pool");
+            }
+            if (string_with_len(start, end - start) == s)
+            {
+                return start;
+            }
+            start = end + 1;
         }
 
         if (string_bytes.size() > std::numeric_limits<uint32_t>::max() ||
@@ -283,40 +339,7 @@ namespace cora::cir
         string_bytes.insert(string_bytes.end(), s.begin(), s.end());
         string_bytes.push_back('\0'); // null-terminate
 
-        string_table[hash].push_back(offset);
         return offset;
-    }
-
-    void CIR::rebuild_string_table()
-    {
-        string_table.clear();
-        if (string_bytes.empty() || string_bytes.front() != '\0')
-        {
-            throw std::runtime_error("invalid CIR string pool sentinel");
-        }
-        if (string_bytes.size() > std::numeric_limits<uint32_t>::max())
-        {
-            throw std::runtime_error("CIR string pool exceeds its offset limit");
-        }
-
-        uint32_t start = 1;
-        while (start < string_bytes.size())
-        {
-            uint32_t end = start;
-            while (end < string_bytes.size() && string_bytes[end] != '\0')
-            {
-                ++end;
-            }
-            if (end == string_bytes.size())
-            {
-                throw std::runtime_error("unterminated string in CIR string pool");
-            }
-            const std::string_view value(
-                reinterpret_cast<const char *>(string_bytes.data() + start),
-                end - start);
-            string_table[std::hash<std::string_view>{}(value)].push_back(start);
-            start = end + 1;
-        }
     }
 
     std::string_view CIR::null_terminated_string(uint32_t start) const
@@ -346,39 +369,52 @@ namespace cora::cir
     // ===========================================================================
     // CIR — lazy source tracking
     // ===========================================================================
+    void CIR::set_source_file(uint32_t file_id, std::string_view file_name)
+    {
+        source_file_id = file_id;
+        source_file_name_offset =
+            file_name.empty() ? 0 : intern_string(file_name);
+    }
+
+    std::string_view CIR::source_file_name() const
+    {
+        return source_file_name_offset == 0
+                   ? std::string_view{}
+                   : null_terminated_string(source_file_name_offset);
+    }
+
     void CIR::set_src(uint32_t inst_index, LazySrcLoc loc)
     {
-        assert(inst_index < tags.size() && "source attached to invalid index");
-        if (loc.tag == LazySrcLoc::Tag::Unneeded)
-        {
-            // Structural instructions store nothing.
-            auto it = lazy_src_locs.find(inst_index);
-            if (it != lazy_src_locs.end())
-            {
-                lazy_src_locs.erase(it);
-            }
-            return;
-        }
-        lazy_src_locs[inst_index] = loc;
+        assert(inst_index < instructions.size() &&
+               "source attached to invalid index");
+        source_locations[inst_index] = PackedLazySrcLoc{
+            static_cast<uint8_t>(loc.tag), loc.abs};
     }
 
     std::optional<LazySrcLoc> CIR::get_src(uint32_t inst_index) const
     {
-        auto it = lazy_src_locs.find(inst_index);
-        if (it == lazy_src_locs.end())
+        if (inst_index >= source_locations.size() ||
+            source_locations[inst_index].tag ==
+                static_cast<uint8_t>(LazySrcLoc::Tag::Unneeded))
         {
             return std::nullopt;
         }
-        return it->second;
+        const PackedLazySrcLoc &packed = source_locations[inst_index];
+        LazySrcLoc loc;
+        loc.tag = static_cast<LazySrcLoc::Tag>(packed.tag);
+        loc.abs = packed.payload;
+        return loc;
     }
 
     SrcLoc CIR::resolve_src(uint32_t inst_index, const Decl &decl) const
     {
+        const Decl context{decl.file_id != 0 ? decl.file_id : source_file_id,
+                           decl.byte_offset, decl.node_offset};
         if (auto loc = get_src(inst_index))
         {
-            return resolve_lazy_src(*loc, decl);
+            return resolve_lazy_src(*loc, context);
         }
-        return SrcLoc{decl.file_id, decl.byte_offset};
+        return SrcLoc{context.file_id, context.byte_offset};
     }
 
     // ===========================================================================
@@ -386,31 +422,241 @@ namespace cora::cir
     // ===========================================================================
     bool CIR::invariants_hold() const noexcept
     {
-        // SoA arrays must stay in lock-step.
-        if (tags.size() != data.size())
+        if (instructions.size() != source_locations.size())
             return false;
+        if (instructions.size() > std::numeric_limits<uint32_t>::max() ||
+            extra.size() > std::numeric_limits<uint32_t>::max() ||
+            string_bytes.size() > std::numeric_limits<uint32_t>::max())
+        {
+            return false;
+        }
 
         // String pool must always contain the sentinel byte at index 0.
         if (string_bytes.empty() || string_bytes[0] != '\0')
             return false;
 
-        // Every LazySrcLoc entry must point at a valid instruction.
-        for (const auto &[idx, _] : lazy_src_locs)
+        if (source_file_name_offset != 0 &&
+            source_file_name_offset >= string_bytes.size())
         {
-            if (idx >= tags.size())
-                return false;
+            return false;
         }
-
-        for (const auto &[_, offsets] : string_table)
+        for (const PackedLazySrcLoc &loc : source_locations)
         {
-            for (uint32_t offset : offsets)
+            if (loc.tag >
+                static_cast<uint8_t>(LazySrcLoc::Tag::NodeOffsetBinRhs))
             {
-                if (offset == 0 || offset >= string_bytes.size())
-                    return false;
+                return false;
             }
+        }
+        for (const PackedInst &inst : instructions)
+        {
+            if (static_cast<uint8_t>(inst.tag) >
+                static_cast<uint8_t>(Inst::Tag::invalid))
+            {
+                return false;
+            }
+        }
+        bool source_file_name_is_string =
+            source_file_name_offset == 0;
+        for (size_t start = 1; start < string_bytes.size();)
+        {
+            if (start == source_file_name_offset)
+            {
+                source_file_name_is_string = true;
+            }
+            size_t end = start;
+            while (end < string_bytes.size() && string_bytes[end] != '\0')
+            {
+                ++end;
+            }
+            if (end == string_bytes.size())
+            {
+                return false;
+            }
+            start = end + 1;
+        }
+        if (!source_file_name_is_string)
+        {
+            return false;
         }
 
         return true;
+    }
+
+    std::optional<CIRView>
+    CIRView::open(std::span<const std::byte> bytes) noexcept
+    {
+        if (bytes.size() < kDiskHeaderSize ||
+            bytes[0] != static_cast<std::byte>('C') ||
+            bytes[1] != static_cast<std::byte>('I') ||
+            bytes[2] != static_cast<std::byte>('R') ||
+            bytes[3] != static_cast<std::byte>('2') ||
+            std::to_integer<uint16_t>(bytes[4]) != 2 ||
+            std::to_integer<uint16_t>(bytes[5]) != 0 ||
+            std::to_integer<uint16_t>(bytes[6]) != kDiskHeaderSize ||
+            std::to_integer<uint16_t>(bytes[7]) != 0)
+        {
+            return std::nullopt;
+        }
+
+        CIRView view;
+        view.instruction_count_ = read_u32_le(bytes.data() + 8);
+        view.extra_count_ = read_u32_le(bytes.data() + 12);
+        view.string_bytes_count_ = read_u32_le(bytes.data() + 16);
+        view.source_file_id_ = read_u32_le(bytes.data() + 20);
+        view.source_file_name_offset_ = read_u32_le(bytes.data() + 24);
+        const uint64_t payload_size = read_u64_le(bytes.data() + 28);
+        if (payload_size != bytes.size() - kDiskHeaderSize ||
+            view.string_bytes_count_ == 0)
+        {
+            return std::nullopt;
+        }
+
+        view.instructions_offset_ = kDiskHeaderSize;
+        const uint64_t instruction_bytes =
+            static_cast<uint64_t>(view.instruction_count_) * sizeof(PackedInst);
+        const uint64_t extra_bytes =
+            static_cast<uint64_t>(view.extra_count_) * sizeof(uint32_t);
+        const uint64_t source_bytes =
+            static_cast<uint64_t>(view.instruction_count_) *
+            sizeof(PackedLazySrcLoc);
+        if (instruction_bytes + extra_bytes + view.string_bytes_count_ +
+                source_bytes !=
+            payload_size)
+        {
+            return std::nullopt;
+        }
+        view.extra_offset_ =
+            view.instructions_offset_ + static_cast<size_t>(instruction_bytes);
+        view.strings_offset_ =
+            view.extra_offset_ + static_cast<size_t>(extra_bytes);
+        view.source_locations_offset_ =
+            view.strings_offset_ + view.string_bytes_count_;
+        view.bytes_ = bytes;
+
+        if (bytes[view.strings_offset_] != std::byte{0} ||
+            (view.source_file_name_offset_ != 0 &&
+             !valid_string_offset(bytes, view.strings_offset_,
+                                  view.string_bytes_count_,
+                                  view.source_file_name_offset_)))
+        {
+            return std::nullopt;
+        }
+        for (uint32_t index = 0; index < view.instruction_count_; ++index)
+        {
+            const uint8_t instruction_tag = std::to_integer<uint8_t>(
+                bytes[view.instructions_offset_ +
+                      static_cast<size_t>(index) * sizeof(PackedInst)]);
+            const uint8_t tag = std::to_integer<uint8_t>(
+                bytes[view.source_locations_offset_ +
+                      static_cast<size_t>(index) * sizeof(PackedLazySrcLoc)]);
+            if (instruction_tag > static_cast<uint8_t>(Inst::Tag::invalid) ||
+                tag > static_cast<uint8_t>(
+                          LazySrcLoc::Tag::NodeOffsetBinRhs))
+            {
+                return std::nullopt;
+            }
+        }
+        bool source_file_name_is_string =
+            view.source_file_name_offset_ == 0;
+        for (uint32_t start = 1; start < view.string_bytes_count_;)
+        {
+            if (start == view.source_file_name_offset_)
+            {
+                source_file_name_is_string = true;
+            }
+            uint32_t end = start;
+            while (end < view.string_bytes_count_ &&
+                   bytes[view.strings_offset_ + end] != std::byte{0})
+            {
+                ++end;
+            }
+            if (end == view.string_bytes_count_)
+            {
+                return std::nullopt;
+            }
+            start = end + 1;
+        }
+        if (!source_file_name_is_string)
+        {
+            return std::nullopt;
+        }
+        return view;
+    }
+
+    Inst::Tag CIRView::tag(InstRef ref) const
+    {
+        if (!ref.valid() || ref.index >= instruction_count_)
+        {
+            throw std::out_of_range("CIR view instruction index is invalid");
+        }
+        return static_cast<Inst::Tag>(std::to_integer<uint8_t>(
+            bytes_[instructions_offset_ +
+                   static_cast<size_t>(ref.index) * sizeof(PackedInst)]));
+    }
+
+    Inst::Data CIRView::data_of(InstRef ref) const
+    {
+        if (!ref.valid() || ref.index >= instruction_count_)
+        {
+            throw std::out_of_range("CIR view instruction index is invalid");
+        }
+        return read_u64_le(bytes_.data() + instructions_offset_ +
+                           static_cast<size_t>(ref.index) * sizeof(PackedInst) +
+                           1);
+    }
+
+    uint32_t CIRView::extra_at(uint32_t index) const
+    {
+        if (index >= extra_count_)
+        {
+            throw std::out_of_range("CIR view extra-data index is invalid");
+        }
+        return read_u32_le(bytes_.data() + extra_offset_ +
+                           static_cast<size_t>(index) * sizeof(uint32_t));
+    }
+
+    std::string_view
+    CIRView::null_terminated_string(uint32_t offset) const
+    {
+        if (offset >= string_bytes_count_)
+        {
+            throw std::out_of_range("CIR view string offset is invalid");
+        }
+        const char *begin = reinterpret_cast<const char *>(
+            bytes_.data() + strings_offset_ + offset);
+        const char *end = begin;
+        const char *limit = reinterpret_cast<const char *>(
+            bytes_.data() + strings_offset_ + string_bytes_count_);
+        while (end < limit && *end != '\0')
+        {
+            ++end;
+        }
+        if (end == limit)
+        {
+            throw std::runtime_error("CIR view string is not terminated");
+        }
+        return std::string_view(begin, static_cast<size_t>(end - begin));
+    }
+
+    std::optional<LazySrcLoc> CIRView::get_src(uint32_t instruction_index) const
+    {
+        if (instruction_index >= instruction_count_)
+        {
+            return std::nullopt;
+        }
+        const size_t offset =
+            source_locations_offset_ +
+            static_cast<size_t>(instruction_index) * sizeof(PackedLazySrcLoc);
+        const uint8_t tag = std::to_integer<uint8_t>(bytes_[offset]);
+        if (tag == static_cast<uint8_t>(LazySrcLoc::Tag::Unneeded))
+        {
+            return std::nullopt;
+        }
+        LazySrcLoc loc;
+        loc.tag = static_cast<LazySrcLoc::Tag>(tag);
+        loc.abs = read_u32_le(bytes_.data() + offset + 1);
+        return loc;
     }
 
 } // namespace cora::cir
