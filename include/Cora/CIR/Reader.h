@@ -2,6 +2,7 @@
 #define CORA_CIR_READER_H
 
 #include <Cora/CIR/CIR.h>
+
 #include <istream>
 
 namespace cora::cir

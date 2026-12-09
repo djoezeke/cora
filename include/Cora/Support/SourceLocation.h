@@ -6,8 +6,34 @@
 namespace cora::core
 {
 
+    struct SrcSpan;
+    struct SrcLoc;
+    struct LazySrcLoc;
+
     using FileID = std::uint32_t;
     inline constexpr FileID INVALID_FILE_ID = 0;
+
+    struct SrcLoc
+    {
+        File *file;
+        Index base;
+        Offset lazy;
+
+        SrcSpan span(SrcLoc loc, CompUnit *ccu)
+        {
+        }
+    };
+
+    struct LazySrcLoc
+    {
+    };
+
+    struct SrcSpan
+    {
+        std::uint32_t start;
+        std::uint32_t end;
+        std::uint32_t main;
+    };
 
     struct SourceSpan
     {

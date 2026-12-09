@@ -7,10 +7,11 @@
 
 namespace cora::cir
 {
-    class Writer {
-public:
-    static void write(const CIR& cir, std::ostream& os);
-};
+    class Writer
+    {
+    public:
+        static void write(const CIR &cir, std::ostream &os);
+    };
 
 } // namespace cora::cir
 
