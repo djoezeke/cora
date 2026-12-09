@@ -5,8 +5,8 @@ func add(a: i32, b: i32) -> i32 {
 
 func main() {
 
-    x := 10;
-    ptr := &x;
+    let x := 10;
+    let ptr := &x;
     *ptr = 20;
 
     mut sum := 0;

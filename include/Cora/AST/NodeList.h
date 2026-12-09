@@ -2,64 +2,91 @@
 #define CORA_AST_NODELIST_H
 
 #include <Cora/AST/Node.h>
-#include <Cora/Support/MultiArrayList.h>
 
-REGISTER_MULTI_ARRAY_STRUCT(::cora::ast::Node, tag, main_token, data);
+#include <cstddef>
+#include <memory>
+#include <vector>
 
 namespace cora::ast
 {
 
-    // -----------------------------------------------------------------------
-    // NodeList — structure-of-arrays node storage
-    //
-    // This is Cora's equivalent of Zig's `Ast.NodeList = MultiArrayList(Node)`.
-    // Tags, main tokens and payloads live in three independent contiguous
-    // arrays. The parser can scan tags linearly without pulling 20-byte nodes
-    // through the cache, and the AST stays compact.
-    // -----------------------------------------------------------------------
+    // Tags, token indices, and payloads are kept in independent arrays so
+    // parser passes can scan the compact tag column without loading payloads.
     template <typename Allocator = std::allocator<Node>>
-    class NodeList final : public MultiArrayList<Node, Allocator>
+    class NodeList final
     {
-        using Super = MultiArrayList<Node, Allocator>;
+        using TagAllocator =
+            typename std::allocator_traits<Allocator>::template rebind_alloc<Node::Tag>;
+        using TokenAllocator =
+            typename std::allocator_traits<Allocator>::template rebind_alloc<Node::TIndex>;
+        using DataAllocator =
+            typename std::allocator_traits<Allocator>::template rebind_alloc<Node::Data>;
 
     public:
-        using Super::Super;
-        using typename Super::Field;
-        using typename Super::Slice;
-
         using NIndex = Node::NIndex;
         using TIndex = Node::TIndex;
 
+        void clear() noexcept
+        {
+            tags_.clear();
+            main_tokens_.clear();
+            data_.clear();
+        }
+
+        void reserve(std::size_t capacity)
+        {
+            tags_.reserve(capacity);
+            main_tokens_.reserve(capacity);
+            data_.reserve(capacity);
+        }
+
+        [[nodiscard]] std::size_t size() const noexcept { return tags_.size(); }
+        [[nodiscard]] bool empty() const noexcept { return tags_.empty(); }
+
         [[nodiscard]] Node::Tag tag(std::size_t index) const noexcept
         {
-            return this->template item<Field::tag>(index);
+            return tags_[index];
         }
 
         [[nodiscard]] TIndex mainToken(std::size_t index) const noexcept
         {
-            return this->template item<Field::main_token>(index);
+            return main_tokens_[index];
         }
 
         [[nodiscard]] const Node::Data &data(std::size_t index) const noexcept
         {
-            return this->template item<Field::data>(index);
+            return data_[index];
         }
 
         [[nodiscard]] Node::Data &data(std::size_t index) noexcept
         {
-            return this->template item<Field::data>(index);
+            return data_[index];
+        }
+
+        [[nodiscard]] Node operator[](std::size_t index) const noexcept
+        {
+            return Node{tag(index), mainToken(index), data(index)};
         }
 
         [[nodiscard]] NIndex add(Node::Tag tag, TIndex main_token,
                                  const Node::Data &data)
         {
-            return static_cast<NIndex>(Super::add(Node{tag, main_token, data}));
+            const NIndex index = static_cast<NIndex>(tags_.size());
+            tags_.push_back(tag);
+            main_tokens_.push_back(main_token);
+            data_.push_back(data);
+            return index;
         }
 
         void setData(std::size_t index, const Node::Data &data)
         {
-            this->template item<Field::data>(index) = data;
+            data_[index] = data;
         }
+
+    private:
+        std::vector<Node::Tag, TagAllocator> tags_;
+        std::vector<TIndex, TokenAllocator> main_tokens_;
+        std::vector<Node::Data, DataAllocator> data_;
     };
 
 } // namespace cora::ast

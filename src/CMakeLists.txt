@@ -60,16 +60,12 @@ target_link_libraries(CoraSema PUBLIC
 )
 target_link_libraries(CoraTarget PUBLIC Cora::Support)
 target_link_libraries(CoraDriver PUBLIC
-    Cora::AIR
     Cora::AST
     Cora::CIR
     Cora::Core
     Cora::Lexer
     Cora::Parser
-    Cora::Safety
-    Cora::Sema
     Cora::Support
-    Cora::Target
 )
 
 add_library(CoraCompiler INTERFACE)

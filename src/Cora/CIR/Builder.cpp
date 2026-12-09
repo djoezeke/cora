@@ -1,84 +1,219 @@
 #include <Cora/CIR/Builder.h>
 
-namespace cora::cir {
+#include <cstring>
+#include <limits>
+#include <stdexcept>
 
-InstRef Builder::int_lit(int64_t value, LazySrcLoc src) {
-    InstRef ref = cir_.push(Inst::Tag::int_literal, static_cast<uint64_t>(value));
-    cir_.set_src(ref.index, src);
-    return ref;
-}
+namespace cora::cir
+{
 
-InstRef Builder::float_lit(double value, LazySrcLoc src) {
-    uint64_t bits;
-    static_assert(sizeof(bits) == sizeof(value));
-    std::memcpy(&bits, &value, sizeof(bits));
-    InstRef ref = cir_.push(Inst::Tag::float_literal, bits);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
+    namespace
+    {
+        uint64_t pack(InstRef lhs, InstRef rhs) noexcept
+        {
+            return (static_cast<uint64_t>(rhs.index) << 32) | lhs.index;
+        }
 
-InstRef Builder::string_lit(std::string_view s, LazySrcLoc src) {
-    uint32_t offset = cir_.intern_string(s);
-    // Store the 32‑bit offset in the low 32 bits of `data`.
-    InstRef ref = cir_.push(Inst::Tag::string_literal, offset);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
+        InstRef push_with_src(CIR &cir, Inst::Tag tag, Inst::Data data,
+                              LazySrcLoc src)
+        {
+            return cir.push_with_src(tag, data, src);
+        }
+    } // namespace
 
-InstRef Builder::bin_op(Inst::Tag op, InstRef lhs, InstRef rhs, LazySrcLoc src) {
-    // Pack two 32‑bit refs into the 64‑bit data field.
-    uint64_t packed = (static_cast<uint64_t>(rhs.index) << 32) | lhs.index;
-    InstRef ref = cir_.push(op, packed);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
-
-InstRef Builder::call(InstRef callee, std::span<const InstRef> args,
-                      LazySrcLoc src) {
-    uint32_t extra_idx = cir_.extra_append(callee.index);
-    for (InstRef arg : args) {
-        cir_.extra_append(arg.index);
+    InstRef Builder::int_lit(int64_t value, LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::int_literal,
+                             static_cast<uint64_t>(value), src);
     }
-    // `data` holds the index into `extra` plus the argument count in the high 32 bits.
-    uint64_t data = (static_cast<uint64_t>(args.size()) << 32) | extra_idx;
-    InstRef ref = cir_.push(Inst::Tag::call, data);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
 
-InstRef Builder::block(std::span<const InstRef> body, LazySrcLoc src) {
-    uint32_t extra_idx = static_cast<uint32_t>(cir_.extra.size());
-    for (InstRef inst : body) {
-        cir_.extra_append(inst.index);
+    InstRef Builder::float_lit(double value, LazySrcLoc src)
+    {
+        uint64_t bits = 0;
+        static_assert(sizeof(bits) == sizeof(value));
+        std::memcpy(&bits, &value, sizeof(bits));
+        return push_with_src(cir_, Inst::Tag::float_literal, bits, src);
     }
-    InstRef ref = cir_.push(Inst::Tag::block, extra_idx);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
 
-InstRef Builder::loop(std::span<const InstRef> body, LazySrcLoc src) {
-    uint32_t extra_idx = static_cast<uint32_t>(cir_.extra.size());
-    for (InstRef inst : body) {
-        cir_.extra_append(inst.index);
+    InstRef Builder::string_lit(std::string_view value, LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::string_literal,
+                             cir_.intern_string(value), src);
     }
-    InstRef ref = cir_.push(Inst::Tag::loop, extra_idx);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
 
-InstRef Builder::condbr(InstRef cond, InstRef then_block, InstRef else_block,
-                        LazySrcLoc src) {
-    // Append the three instruction references to the extra array.
-    uint32_t extra_idx = cir_.extra_append({cond.index, then_block.index, else_block.index});
-    InstRef ref = cir_.push(Inst::Tag::condbr, extra_idx);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
+    InstRef Builder::bool_lit(bool value, LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::bool_literal, value ? 1 : 0, src);
+    }
 
-InstRef Builder::ret(InstRef value, LazySrcLoc src) {
-    InstRef ref = cir_.push(Inst::Tag::ret, value.index);
-    cir_.set_src(ref.index, src);
-    return ref;
-}
+    InstRef Builder::char_lit(uint32_t value, LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::char_literal, value, src);
+    }
+
+    InstRef Builder::null_lit(LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::null_literal, 0, src);
+    }
+
+    InstRef Builder::bin_op(Inst::Tag op, InstRef lhs, InstRef rhs,
+                            LazySrcLoc src)
+    {
+        if (!lhs.valid() || !rhs.valid())
+        {
+            throw std::invalid_argument("binary CIR operation requires valid operands");
+        }
+        return push_with_src(cir_, op, pack(lhs, rhs), src);
+    }
+
+    InstRef Builder::unary_op(Inst::Tag op, InstRef value, LazySrcLoc src)
+    {
+        if (!value.valid())
+        {
+            throw std::invalid_argument("unary CIR operation requires a valid operand");
+        }
+        return push_with_src(cir_, op, value.index, src);
+    }
+
+    InstRef Builder::symbol(std::string_view name, LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::symbol, cir_.intern_string(name),
+                             src);
+    }
+
+    InstRef Builder::param(std::string_view name, std::string_view type,
+                           LazySrcLoc src)
+    {
+        const uint32_t payload =
+            cir_.extra_append({cir_.intern_string(name), cir_.intern_string(type)});
+        return push_with_src(cir_, Inst::Tag::param, payload, src);
+    }
+
+    InstRef Builder::alloca_slot(std::string_view name, std::string_view type,
+                                 LazySrcLoc src)
+    {
+        const uint32_t payload =
+            cir_.extra_append({cir_.intern_string(name), cir_.intern_string(type)});
+        return push_with_src(cir_, Inst::Tag::alloca, payload, src);
+    }
+
+    InstRef Builder::store(InstRef place, InstRef value, LazySrcLoc src)
+    {
+        if (!place.valid() || !value.valid())
+        {
+            throw std::invalid_argument("CIR store requires valid operands");
+        }
+        return push_with_src(cir_, Inst::Tag::store, pack(place, value), src);
+    }
+
+    InstRef Builder::load(InstRef place, LazySrcLoc src)
+    {
+        if (!place.valid())
+        {
+            throw std::invalid_argument("CIR load requires a valid place");
+        }
+        return push_with_src(cir_, Inst::Tag::load, place.index, src);
+    }
+
+    InstRef Builder::function(std::string_view name, std::string_view return_type,
+                              std::span<const InstRef> params, InstRef body,
+                              LazySrcLoc src)
+    {
+        if (!body.valid() || params.size() > std::numeric_limits<uint32_t>::max())
+        {
+            throw std::invalid_argument("CIR function has invalid body or parameter count");
+        }
+        const uint32_t start = cir_.extra_append(
+            {cir_.intern_string(name), cir_.intern_string(return_type), body.index});
+        for (InstRef param_ref : params)
+        {
+            if (!param_ref.valid())
+            {
+                throw std::invalid_argument("CIR function has an invalid parameter");
+            }
+            cir_.extra_append(param_ref.index);
+        }
+        const uint64_t data =
+            (static_cast<uint64_t>(params.size()) << 32) | start;
+        return push_with_src(cir_, Inst::Tag::function, data, src);
+    }
+
+    InstRef Builder::call(InstRef callee, std::span<const InstRef> args,
+                          LazySrcLoc src)
+    {
+        if (!callee.valid() || args.size() > std::numeric_limits<uint32_t>::max())
+        {
+            throw std::invalid_argument("CIR call has invalid callee or argument count");
+        }
+        const uint32_t start = cir_.extra_append(callee.index);
+        for (InstRef arg : args)
+        {
+            if (!arg.valid())
+            {
+                throw std::invalid_argument("CIR call has an invalid argument");
+            }
+            cir_.extra_append(arg.index);
+        }
+        const uint64_t data =
+            (static_cast<uint64_t>(args.size()) << 32) | start;
+        return push_with_src(cir_, Inst::Tag::call, data, src);
+    }
+
+    InstRef Builder::block(std::span<const InstRef> body, LazySrcLoc src)
+    {
+        if (body.size() > std::numeric_limits<uint32_t>::max())
+        {
+            throw std::length_error("CIR block exceeds the instruction limit");
+        }
+        const uint32_t start = cir_.extra_size();
+        for (InstRef inst : body)
+        {
+            if (!inst.valid())
+            {
+                throw std::invalid_argument("CIR block contains an invalid instruction");
+            }
+            cir_.extra_append(inst.index);
+        }
+        const uint64_t data =
+            (static_cast<uint64_t>(body.size()) << 32) | start;
+        return push_with_src(cir_, Inst::Tag::block, data, src);
+    }
+
+    InstRef Builder::loop(std::span<const InstRef> body, LazySrcLoc src)
+    {
+        if (body.size() > std::numeric_limits<uint32_t>::max())
+        {
+            throw std::length_error("CIR loop exceeds the instruction limit");
+        }
+        const uint32_t start = cir_.extra_size();
+        for (InstRef inst : body)
+        {
+            if (!inst.valid())
+            {
+                throw std::invalid_argument("CIR loop contains an invalid instruction");
+            }
+            cir_.extra_append(inst.index);
+        }
+        const uint64_t data =
+            (static_cast<uint64_t>(body.size()) << 32) | start;
+        return push_with_src(cir_, Inst::Tag::loop, data, src);
+    }
+
+    InstRef Builder::condbr(InstRef cond, InstRef then_block, InstRef else_block,
+                            LazySrcLoc src)
+    {
+        if (!cond.valid() || !then_block.valid() || !else_block.valid())
+        {
+            throw std::invalid_argument("CIR conditional branch has invalid operands");
+        }
+        const uint32_t start = cir_.extra_append(
+            {cond.index, then_block.index, else_block.index});
+        return push_with_src(cir_, Inst::Tag::condbr, start, src);
+    }
+
+    InstRef Builder::ret(InstRef value, LazySrcLoc src)
+    {
+        return push_with_src(cir_, Inst::Tag::ret, value.index, src);
+    }
 
 } // namespace cora::cir

@@ -1,5 +1,4 @@
 #include <Cora/Core/DiagnosticCodes.h>
-#include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Support/ImportSyntax.h>
@@ -2314,26 +2313,6 @@ namespace cora::parser
     bool Parser::startsDeclaration(Token::Tag tag) noexcept
     {
         return isDeclarationStarter(tag);
-    }
-
-    void reportDiagnostics(const ast::AST &ast,
-                           DiagnosticEngine &diagnostics)
-    {
-        for (const ast::ParseError &error : ast.errors)
-        {
-            DiagnosticBuilder builder = diagnostics.diag(error.id, error.span);
-            if (!builder.active())
-            {
-                continue;
-            }
-
-            builder.message(error.message);
-            if (diag_info(error.id).phase == DiagPhase::Parser)
-            {
-                builder.help("Correct the syntax at the highlighted location "
-                             "and add or change the expected token.");
-            }
-        }
     }
 
 } // namespace cora::parser

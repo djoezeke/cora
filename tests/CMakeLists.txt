@@ -51,13 +51,14 @@ target_include_directories(Catch2 SYSTEM INTERFACE ${CATCH2_INCLUDE_DIRS})
 
 # add a new target which is a test
 # example: cora_add_test(main-tests main.test.cpp ... Mytoml::Mytoml )
-function(cora_add_test target SOURCES DEPENDS)
+function(cora_add_test target)
+    cmake_parse_arguments(CORA_TEST "" "" "SOURCES;DEPENDS" ${ARGN})
 
     # set a source group for the source files
-    source_group("" FILES ${SOURCES})
+    source_group("" FILES ${CORA_TEST_SOURCES})
 
     # create the target
-    add_executable(${target} ${SOURCES})
+    add_executable(${target} ${CORA_TEST_SOURCES})
 
     target_include_directories(${target} PRIVATE ${MYTOML_INCLUDE_BUILD_DIR})
 
@@ -75,12 +76,18 @@ function(cora_add_test target SOURCES DEPENDS)
     )
 
     # link the target to its dependencies
-    target_link_libraries(${target} PRIVATE ${DEPENDS} Catch2::Catch2WithMain)
+    target_link_libraries(${target} PRIVATE
+        ${CORA_TEST_DEPENDS}
+        Catch2::Catch2WithMain
+    )
+    target_compile_definitions(${target} PRIVATE
+        CORA_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    )
 
     # If coverage is enabled for MSVC and we are linking statically, use /WHOLEARCHIVE
     # to make sure the linker doesn't discard unused code sections before coverage can be measured
     if(MYTOML_ENABLE_COVERAGE AND MSVC AND NOT BUILD_SHARED_LIBS)
-        foreach(DEPENDENCY ${DEPENDS})
+        foreach(DEPENDENCY ${CORA_TEST_DEPENDS})
             target_link_options(${target} PRIVATE $<$<CONFIG:DEBUG>:/WHOLEARCHIVE:$<TARGET_LINKER_FILE:${DEPENDENCY}>>)
         endforeach()
     endif()
@@ -107,6 +114,18 @@ file(GLOB_RECURSE CORA_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Cora/*.test.cpp"
 )
 
-cora_add_test(cora-tests ${CORA_TEST_SOURCES} Cora::Compiler)
+set(CORA_CIR_LOWERING_TEST
+    "${CMAKE_CURRENT_SOURCE_DIR}/Cora/CIR/Lowering.test.cpp"
+)
+list(REMOVE_ITEM CORA_TEST_SOURCES "${CORA_CIR_LOWERING_TEST}")
+
+cora_add_test(cora-tests
+    SOURCES ${CORA_TEST_SOURCES}
+    DEPENDS Cora::Compiler
+)
+cora_add_test(cora-cir-lowering-tests
+    SOURCES "${CORA_CIR_LOWERING_TEST}"
+    DEPENDS Cora::Compiler
+)
 
 # ===================================================================================
