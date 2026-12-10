@@ -1,3 +1,13 @@
+/**
+ * @file DiagnosticCodes.h
+ * @brief Defines every stable diagnostic ID, its metadata table, warning-name
+ *        lookup, and the cold-path message formatter.
+ *
+ * IDs are append-only: adding a diagnostic extends `DiagID` and appends one
+ * matching entry to `DiagTable`. Warning names form a separate alphabetically
+ * sorted table for `-Wname` lookup. Formatting substitutes `%0`..`%9` in one
+ * pass so argument text containing percent signs is never re-expanded.
+ */
 #ifndef CORA_DIAGNOSTIC_CODES_H
 #define CORA_DIAGNOSTIC_CODES_H
 
@@ -14,23 +24,24 @@
 #include <type_traits>
 #include <utility>
 
+/** @brief Diagnostic construction, classification, and reporting. */
 namespace cora::diag
 {
 
 /// Compiler stage that owns a diagnostic.
 enum class DiagPhase : std::uint8_t
 {
-    Lexer,
-    Parser,
-    Sema,
-    Codegen,
-    Engine,
+    Lexer,   ///< Tokenization and literal decoding.
+    Parser,  ///< Syntax analysis and AST construction.
+    Sema,    ///< Name/type resolution and semantic checks.
+    Codegen, ///< MIR/AIR/borrow analysis and lowering.
+    Engine,  ///< Diagnostic engine configuration and limits.
 };
 
 /// Default policy for a diagnostic before command-line overrides are applied.
 enum class DiagDefault : std::uint8_t
 {
-    Error,
+    Error,        ///< Enabled as an error by default.
     Warning,      ///< Enabled by default.
     WarningAll,   ///< Enabled by -Wall.
     WarningExtra, ///< Enabled by -Wextra.
@@ -38,75 +49,84 @@ enum class DiagDefault : std::uint8_t
     Off,          ///< Only enabled explicitly with -Wname.
 };
 
-/// Every diagnostic in the compiler. IDs are stable across builds.
+/**
+ * @brief Every diagnostic in the compiler. IDs are stable across builds.
+ *
+ * Values are grouped by owning phase and must stay in table order; `num_diags`
+ * terminates the list and is not a real diagnostic.
+ */
 enum class DiagID : std::uint16_t
 {
     // ── Lexer ─────────────────────────────────────────────
-    err_unterminated_string,
-    err_unterminated_char,
-    err_invalid_char,
-    err_invalid_utf8,
+    err_unterminated_string, ///< String literal reaches end of line or file.
+    err_unterminated_char,   ///< Character literal is not closed.
+    err_invalid_char,        ///< Byte cannot begin any token.
+    err_invalid_utf8,        ///< Malformed UTF-8 sequence.
 
-    warn_unknown_escape,
-    warn_trigraph_ignored,
-    warn_multiline_comment,
-    warn_digit_separator,
+    warn_unknown_escape,     ///< Unrecognized escape sequence.
+    warn_trigraph_ignored,   ///< Trigraph is recognized but ignored.
+    warn_multiline_comment,  ///< Multi-line comment style diagnostic.
+    warn_digit_separator,    ///< Misplaced numeric digit separator.
 
     // ── Parser ────────────────────────────────────────────
-    err_expected_token,
-    err_unexpected_eof,
-    err_unclosed_delimiter,
-    err_extra_semicolon,
-    warn_missing_semicolon,
-    warn_empty_statement,
-    warn_gnu_extension,
+    err_expected_token,     ///< Required token is missing.
+    err_unexpected_eof,     ///< Input ends inside a construct.
+    err_unclosed_delimiter, ///< Opening delimiter never closes.
+    err_extra_semicolon,    ///< Redundant semicolon.
+    warn_missing_semicolon, ///< Expression is not terminated.
+    warn_empty_statement,   ///< Statement has no effect.
+    warn_gnu_extension,     ///< Construct is a GNU extension.
 
     // ── AST validation ────────────────────────────────────
-    warn_unused_label,
-    warn_unreachable_statement,
+    warn_unused_label,          ///< Label is declared but never used.
+    warn_unreachable_statement, ///< Statement follows an unconditional jump.
 
     // ── Sema ──────────────────────────────────────────────
-    err_undeclared_identifier,
-    err_type_mismatch,
-    err_redefinition,
-    err_no_such_member,
-    err_wrong_arity,
-    warn_unused_variable,
-    warn_unused_parameter,
-    warn_unused_function,
-    warn_shadow,
-    warn_implicit_conversion,
-    warn_unreachable_code,
-    warn_dead_code,
+    err_undeclared_identifier, ///< Name has no visible declaration.
+    err_type_mismatch,         ///< Operand/result types disagree.
+    err_redefinition,          ///< Name is declared twice in one scope.
+    err_no_such_member,        ///< Field or method does not exist.
+    err_wrong_arity,           ///< Call argument count is wrong.
+    warn_unused_variable,      ///< Local binding is never read.
+    warn_unused_parameter,     ///< Parameter is never read.
+    warn_unused_function,      ///< Function is never referenced.
+    warn_shadow,               ///< Declaration shadows an outer binding.
+    warn_implicit_conversion,  ///< Value is converted implicitly.
+    warn_unreachable_code,     ///< Code cannot be reached.
+    warn_dead_code,            ///< Declaration is never used.
 
     // ── MIR dataflow ──────────────────────────────────────
-    err_borrow_conflict,
-    err_use_after_move,
-    err_maybe_uninitialized,
-    warn_redundant_clone,
-    warn_unreachable_mir_block,
+    err_borrow_conflict,        ///< Mutable borrow overlaps another borrow.
+    err_use_after_move,         ///< Moved value is used again.
+    err_maybe_uninitialized,    ///< Variable may be read before assignment.
+    warn_redundant_clone,       ///< Clone of a value that is not reused.
+    warn_unreachable_mir_block, ///< MIR block has no predecessors.
 
     // ── Engine-internal ───────────────────────────────────
-    err_too_many_errors,
-    warn_unknown_warning_option,
-    warn_unknown_diagnostic_option,
-    anonymous,
-    err_invalid_token,
-    err_unterminated_comment,
+    err_too_many_errors,           ///< Error cap reached; reporting stops.
+    warn_unknown_warning_option,   ///< `-W` option is not recognized.
+    warn_unknown_diagnostic_option,///< Diagnostic option is not recognized.
+    anonymous,                     ///< Placeholder with no table identity.
+    err_invalid_token,             ///< Lexer produced an unusable token.
+    err_unterminated_comment,      ///< Block comment reaches end of file.
 
-    num_diags,
+    num_diags, ///< Number of real diagnostics; table size marker.
 };
 
+/// Number of real diagnostic IDs.
 inline constexpr std::size_t NumDiags = static_cast<std::size_t>(DiagID::num_diags);
 
+/**
+ * @brief Static metadata for one diagnostic.
+ */
 struct DiagInfo
 {
     const char *name;   ///< Warning name for -W lookups, or "" for errors.
     const char *code;   ///< Stable display code (E#### for errors, warning name for warnings).
     const char *format; ///< Message format using "%0"-style placeholders.
-    DiagDefault default_level;
-    DiagPhase phase;
-    bool has_fixit;
+    DiagDefault default_level; ///< Initial enablement policy.
+    DiagPhase phase;           ///< Compiler stage that owns the diagnostic.
+    bool has_fixit;            ///< True when a machine-applicable fix exists.
 };
 
 /// Table of every diagnostic. Kept in .rodata. MUST be kept in sync with DiagID.
@@ -189,10 +209,13 @@ inline constexpr std::array<DiagInfo, NumDiags> DiagTable = {{
 
 static_assert(DiagTable.size() == NumDiags);
 
+/**
+ * @brief One warning-name-to-ID mapping for `-W` lookup.
+ */
 struct NamedDiag
 {
-    const char *name;
-    DiagID id;
+    const char *name; ///< Warning name without the `-W` prefix.
+    DiagID id;        ///< Diagnostic selected by the name.
 };
 
 /// Sorted name table for -W flag lookup. Keep sorted alphabetically.
@@ -219,6 +242,11 @@ inline constexpr NamedDiag NamedDiags[] = {
     {"unused-variable", DiagID::warn_unused_variable},
 };
 
+/**
+ * @brief Returns true when `NamedDiags` is strictly alphabetically sorted.
+ *
+ * @return True when every adjacent pair is ordered and distinct.
+ */
 constexpr bool named_diags_are_sorted() noexcept
 {
     for (std::size_t i = 1; i < std::size(NamedDiags); ++i)
@@ -234,17 +262,35 @@ constexpr bool named_diags_are_sorted() noexcept
 
 static_assert(named_diags_are_sorted(), "NamedDiags must stay sorted");
 
+/**
+ * @brief Returns true when `id` names a real table entry.
+ *
+ * @param[in] id Diagnostic ID.
+ * @return True for any ID except `anonymous` that is below `num_diags`.
+ */
 [[nodiscard]] inline constexpr bool is_valid_diag_id(DiagID id) noexcept
 {
     return id != DiagID::anonymous &&
            static_cast<std::size_t>(id) < NumDiags;
 }
 
+/**
+ * @brief Returns the metadata for `id`.
+ *
+ * @param[in] id Diagnostic ID; must be a valid table index.
+ * @return Const reference into `DiagTable`.
+ */
 [[nodiscard]] inline constexpr const DiagInfo &diag_info(DiagID id) noexcept
 {
     return DiagTable[static_cast<std::size_t>(id)];
 }
 
+/**
+ * @brief Looks up a warning name in the sorted `-W` table.
+ *
+ * @param[in] name Warning name without the `-W` prefix.
+ * @return Matching ID, or `std::nullopt` when the name is unknown.
+ */
 [[nodiscard]] inline std::optional<DiagID> lookup_warning(std::string_view name) noexcept
 {
     auto lo = std::begin(NamedDiags);
@@ -259,9 +305,16 @@ static_assert(named_diags_are_sorted(), "NamedDiags must stay sorted");
     return std::nullopt;
 }
 
+/** @brief Formatting helpers used only by `format_diag`. */
 namespace detail
 {
 
+/**
+ * @brief Appends a string view, ignoring empty null-backed views.
+ *
+ * @param[in,out] out Destination string.
+ * @param[in] value Text to append.
+ */
 inline void append_diag_arg(std::string &out, std::string_view value)
 {
     if (!value.empty())
@@ -270,11 +323,23 @@ inline void append_diag_arg(std::string &out, std::string_view value)
     }
 }
 
+/**
+ * @brief Appends an owning string.
+ *
+ * @param[in,out] out Destination string.
+ * @param[in] value Text to append.
+ */
 inline void append_diag_arg(std::string &out, const std::string &value)
 {
     out.append(value);
 }
 
+/**
+ * @brief Appends a C string, treating null as empty.
+ *
+ * @param[in,out] out Destination string.
+ * @param[in] value Text to append; may be null.
+ */
 inline void append_diag_arg(std::string &out, const char *value)
 {
     if (value != nullptr)
@@ -283,16 +348,35 @@ inline void append_diag_arg(std::string &out, const char *value)
     }
 }
 
+/**
+ * @brief Appends one character.
+ *
+ * @param[in,out] out Destination string.
+ * @param[in] value Character to append.
+ */
 inline void append_diag_arg(std::string &out, char value)
 {
     out.push_back(value);
 }
 
+/**
+ * @brief Appends `"true"` or `"false"`.
+ *
+ * @param[in,out] out Destination string.
+ * @param[in] value Boolean to append.
+ */
 inline void append_diag_arg(std::string &out, bool value)
 {
     out.append(value ? "true" : "false");
 }
 
+/**
+ * @brief Appends an integral value in decimal.
+ *
+ * @tparam T Integral type other than `bool`.
+ * @param[in,out] out Destination string.
+ * @param[in] value Value to append.
+ */
 template <typename T,
           std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>, int> = 0>
 inline void append_diag_arg(std::string &out, T value)
@@ -300,6 +384,13 @@ inline void append_diag_arg(std::string &out, T value)
     out.append(std::to_string(value));
 }
 
+/**
+ * @brief Appends a floating-point value using the default stream format.
+ *
+ * @tparam T Floating-point type.
+ * @param[in,out] out Destination string.
+ * @param[in] value Value to append.
+ */
 template <typename T,
           std::enable_if_t<std::is_floating_point_v<T>, int> = 0>
 inline void append_diag_arg(std::string &out, T value)
@@ -309,6 +400,13 @@ inline void append_diag_arg(std::string &out, T value)
     out.append(stream.str());
 }
 
+/**
+ * @brief Appends any other streamable value.
+ *
+ * @tparam T Non-arithmetic type with `operator<<`.
+ * @param[in,out] out Destination string.
+ * @param[in] value Value to append.
+ */
 template <typename T,
           std::enable_if_t<!std::is_arithmetic_v<T>, int> = 0>
 inline void append_diag_arg(std::string &out, const T &value)
@@ -320,9 +418,19 @@ inline void append_diag_arg(std::string &out, const T &value)
 
 } // namespace detail
 
-/// Format a diagnostic message using its table format and the supplied
-/// arguments. This function is only called on the cold path, after a
-/// diagnostic has been determined to be enabled.
+/**
+ * @brief Formats a diagnostic message using its table format.
+ *
+ * Substitutes `%0`..`%9` with the supplied arguments. Substitution happens in
+ * a single pass, so placeholder-like text inside an argument is copied
+ * literally. This function is only called on the cold path, after a diagnostic
+ * has been determined to be enabled.
+ *
+ * @tparam Args Argument types; each must be streamable or a string-like value.
+ * @param[in] id Diagnostic whose format string is used.
+ * @param[in] args Values substituted for `%0`, `%1`, and so on.
+ * @return Formatted message, or an empty string when `id` is out of range.
+ */
 template <typename... Args>
 [[nodiscard]] std::string format_diag(DiagID id, Args &&...args)
 {

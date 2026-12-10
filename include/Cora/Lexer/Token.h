@@ -1,8 +1,18 @@
+/**
+ * @file Token.h
+ * @brief Defines the lexical token tags, source ranges, error codes, and
+ *        spelling tables used by the Cora front end.
+ *
+ * Token tags are generated from X-macro lists so the lexer, parser, and
+ * diagnostics share one canonical ordering. Tags carry no payload beyond a
+ * byte, and source ranges are kept in a separate `Loc` value.
+ */
 #ifndef CORA_LEXER_TOKEN_H
 #define CORA_LEXER_TOKEN_H
 
 #include <cstdint>
 
+/** @brief Miscellaneous token tags: EOF, identifiers, literals, and doc comments. */
 #define TOKENS_MISC               \
     F(T_EOF, "end of file")       \
     F(T_IDENT, "identifier")      \
@@ -12,6 +22,7 @@
     F(T_CHARLIT, "char literal")  \
     F(T_DOC_COMMENT, "documentation comment")
 
+/** @brief Punctuation and operator token tags with their display spellings. */
 #define TOKENS_PUNCT      \
     F(T_LPAREN, "(")      \
     F(T_RPAREN, ")")      \
@@ -66,6 +77,7 @@
     F(T_ARROW, "->")      \
     F(T_FATARROW, "=>")
 
+/** @brief Keyword token tags with their source spellings. */
 #define TOKENS_KEYWORDS       \
     F(T_IMPORT, "import")     \
     F(T_STRUCT, "struct")     \
@@ -92,6 +104,7 @@
     F(T_NULLLIT, "null")      \
     F(T_TBOOL, "bool")
 
+/** @brief Error token tags produced for malformed source text. */
 #define ERROR_TOKENS                                                          \
     /* General/Character-level errors  */                                     \
     F(T_ERR_UNKNOWN_CHAR, "unknown character")                                \
@@ -130,49 +143,55 @@
     /* Other errors */                                                        \
     F(T_ERR_UNKNOWN, "unknown error")
 
+/**
+ * @brief Machine-readable lexer failure classification.
+ *
+ * Error tokens carry one of these values so callers can report a stable
+ * diagnostic without re-parsing the token text.
+ */
 enum class LexerError
 {
-    None = 0,
+    None = 0, ///< No error.
 
     // General / Character-level
-    UnknownCharacter,         // Unrecognized byte or symbol (Rust: Unknown, Zig: .invalid)
-    InvalidUtf8Encoding,      // Malformed UTF-8 sequence (Clang/GCC)
-    NullCharacterInSource,    // Embedded NUL byte (Clang/GCC/Zig)
-    UnicodeHomoglyph,         // Confusable UTF-8 character in identifier (Clang)
-    BidirectionalControlChar, // Unpaired/dangerous BiDi Unicode override (GCC/Clang/Rust)
+    UnknownCharacter,         ///< Unrecognized byte or symbol.
+    InvalidUtf8Encoding,      ///< Malformed UTF-8 sequence.
+    NullCharacterInSource,    ///< Embedded NUL byte.
+    UnicodeHomoglyph,         ///< Confusable UTF-8 character in an identifier.
+    BidirectionalControlChar, ///< Unpaired or dangerous BiDi override.
 
     // Comments
-    UnterminatedBlockComment, // Missing '*/' before EOF (Rust: BlockComment { terminated: false }, Clang/GCC)
+    UnterminatedBlockComment, ///< Missing `*/` before end of file.
 
     // Identifiers & Prefixes
-    InvalidIdentifier,      // Invalid char/emoji in ident (Rust: InvalidIdent, Clang/GCC)
-    UnknownLiteralPrefix,   // e.g., `foo"bar"` or `foo'a'` (Rust: UnknownPrefix, C++11 UDL)
-    UnknownLifetimePrefix,  // e.g., `foo'a` (Rust: UnknownPrefixLifetime)
-    InvalidRawStringPrefix, // Too many `#` or bad delimiter (Rust: GuardedStrPrefix / RawStrError)
+    InvalidIdentifier,      ///< Invalid character or emoji in an identifier.
+    UnknownLiteralPrefix,   ///< Unknown prefix such as `foo"bar"`.
+    UnknownLifetimePrefix,  ///< Unknown lifetime prefix such as `foo'a`.
+    InvalidRawStringPrefix, ///< Too many `#` or an invalid raw-string delimiter.
 
     // String & Character Literals
-    UnterminatedString,     // Missing closing `"` before newline/EOF (Rust/Clang/GCC/Zig)
-    UnterminatedChar,       // Missing closing `'` (Rust/Clang/GCC/Zig)
-    EmptyCharLiteral,       // `''` (Rust/Clang/GCC)
-    MultiCharInCharLiteral, // `'ab'` when invalid for target type (Rust/Clang/GCC)
-    InvalidEscapeSequence,  // Unknown `\x` escape (Clang/GCC/Zig/Rust parser)
-    InvalidUnicodeEscape,   // Malformed `\u{...}` or `\uXXXX` (Clang/GCC/Zig)
-    InvalidHexEscape,       // Incomplete `\xNN` escape (Clang/GCC/Zig)
-    UnescapedControlChar,   // Raw tab/newline inside single-line string (Zig)
+    UnterminatedString,     ///< Missing closing `"` before newline or EOF.
+    UnterminatedChar,       ///< Missing closing `'`.
+    EmptyCharLiteral,       ///< `''`.
+    MultiCharInCharLiteral, ///< `'ab'` when invalid for the target type.
+    InvalidEscapeSequence,  ///< Unknown `\x` escape.
+    InvalidUnicodeEscape,   ///< Malformed `\u{...}` or `\uXXXX`.
+    InvalidHexEscape,       ///< Incomplete `\xNN` escape.
+    UnescapedControlChar,   ///< Raw tab or newline inside a single-line string.
 
     // Numeric Literals
-    EmptyNumericDigits,      // `0x`, `0b`, `0o` with no digits (Rust: empty_int: true, Clang/GCC/Zig)
-    InvalidDigitForBase,     // e.g., `0b102` or `089` (Clang/GCC/Zig)
-    EmptyExponent,           // `1.0e` or `1e+` with no digits (Rust: empty_exponent: true, Clang/GCC/Zig)
-    HexFloatMissingExponent, // `0x1.fp` or hex float without `p`/`P` (Clang/GCC/Zig)
-    InvalidNumericSuffix,    // Invalid characters trailing a number (Clang/GCC/Zig)
-    NumericOverflow,         // Literal exceeds target integer width (GCC libcpp/Clang)
+    EmptyNumericDigits,      ///< `0x`, `0b`, or `0o` with no digits.
+    InvalidDigitForBase,     ///< Digit outside the selected base.
+    EmptyExponent,           ///< `1.0e` or `1e+` with no digits.
+    HexFloatMissingExponent, ///< Hex float without a `p`/`P` exponent.
+    InvalidNumericSuffix,    ///< Invalid characters trailing a number.
+    NumericOverflow,         ///< Literal exceeds the target integer width.
 
-    // Preprocessor / Directive-specific (Clang & GCC)
-    UnterminatedHeaderName, // Missing `>` or `"` in `#include`
-    InvalidPreprocessorDirective,
-    TrailingTokensInDirective,
-    StrayBackslashNewline, // Whitespace between `\` and `\n` (Clang/GCC)
+    // Preprocessor / Directive-specific
+    UnterminatedHeaderName,       ///< Missing `>` or `"` in `#include`.
+    InvalidPreprocessorDirective, ///< Unknown or malformed directive.
+    TrailingTokensInDirective,    ///< Extra tokens after a directive body.
+    StrayBackslashNewline,        ///< Whitespace between `\` and the newline.
 };
 
 namespace cora
@@ -181,12 +200,27 @@ namespace cora
     // Token flags. Values are stored in the token pool's flag column rather
     // than in the token itself, keeping `Token` a compact (tag, location)
     // value as required by the frontend design.
+    /** @brief Token begins a source line (set in the token flag column). */
 #define TOKEN_AT_LINE_START (1u << 0)
 
+    /**
+     * @brief One lexical token: a tag plus a half-open source byte range.
+     *
+     * Tokens are value types stored in `lexer::TokenList`. The tag enumerators
+     * are generated by the `TOKENS_*` macros; `KEYWORD_START`/`KEYWORD_END`
+     * and the other range markers bound the generated groups.
+     */
     struct Token
     {
-        using TIndex = std::uint32_t;
+        using TIndex = std::uint32_t; ///< Token index into a token list.
 
+        /**
+         * @brief Lexical category of a token.
+         *
+         * Enumerators are generated from `TOKENS_MISC`, `TOKENS_KEYWORDS`,
+         * `TOKENS_PUNCT`, and `ERROR_TOKENS`. The `*_START`/`*_END` markers
+         * allow range checks, and `TOKEN_COUNT` is the number of tags.
+         */
         enum class Tag : std::uint8_t
         {
 #define F(e, n) e,
@@ -194,36 +228,39 @@ namespace cora
 
             TOKENS_MISC
 
-            KEYWORD_START,
+            KEYWORD_START, ///< First keyword tag.
             TOKENS_KEYWORDS
-            KEYWORD_END,
+            KEYWORD_END, ///< One past the last keyword tag.
 
-            PUNCT_START,
+            PUNCT_START, ///< First punctuation tag.
             TOKENS_PUNCT
-            PUNCT_END,
+            PUNCT_END, ///< One past the last punctuation tag.
 
-            ERROR_START,
+            ERROR_START, ///< First lexer error tag.
             ERROR_TOKENS
-            ERROR_END,
+            ERROR_END, ///< One past the last lexer error tag.
 
-            TOKEN_COUNT,
+            TOKEN_COUNT, ///< Number of token tags.
 
             // clang-format on
 #undef F
         };
 
+        /**
+         * @brief Half-open byte range of a token in the source buffer.
+         */
         struct Loc
         {
-            std::uint32_t start;
-            std::uint32_t end;
+            std::uint32_t start; ///< Byte offset of the first character.
+            std::uint32_t end;   ///< Byte offset one past the last character.
         };
 
-        Tag tag = Tag::T_EOF;
-        Loc loc{0, 0};
+        Tag tag = Tag::T_EOF; ///< Lexical category.
+        Loc loc{0, 0};        ///< Source byte range.
     };
 
 } // namespace cora
 
-using Token = cora::Token;
+using Token = cora::Token; ///< Compatibility alias for the token value type.
 
 #endif // CORA_LEXER_TOKEN_H

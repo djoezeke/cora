@@ -94,7 +94,7 @@ TEST_CASE("LiteralParser decodes strings and escapes", "[support][literals]")
     REQUIRE(unicode->size() == 4);
     REQUIRE(static_cast<unsigned char>((*unicode)[0]) == 0xF0);
 
-    REQUIRE_FALSE(decode_string_literal("\"unterminated\""));
+    REQUIRE_FALSE(decode_string_literal("\"unterminated"));
 }
 
 TEST_CASE("LiteralParser decodes character literals", "[support][literals]")

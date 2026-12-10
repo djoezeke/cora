@@ -1,3 +1,13 @@
+/**
+ * @file Verifier.cpp
+ * @brief Implements structural, typed-operand, and CFG validation for CIR.
+ *
+ * Helpers in the anonymous namespace answer small structural questions about
+ * strings, payload ranges, references, and type compatibility. The main
+ * verifier walks instructions once, then checks optional typed metadata and
+ * finally delegates block/terminator reachability to `CIR::validate_cfg`.
+ */
+
 #include <Cora/CIR/Verifier.h>
 
 #include <functional>
@@ -8,6 +18,13 @@ namespace cora::cir
 {
     namespace
     {
+        /**
+         * @brief Returns true when `offset` starts a null-terminated string.
+         *
+         * @param[in] cir Representation being verified.
+         * @param[in] offset Offset into the string pool.
+         * @return True when a terminator occurs before the pool ends.
+         */
         [[nodiscard]] bool valid_string(const CIR &cir, uint32_t offset)
         {
             if (offset >= cir.string_bytes.size())
@@ -25,6 +42,14 @@ namespace cora::cir
             return false;
         }
 
+        /**
+         * @brief Returns true when `[start, start + count)` fits in `extra`.
+         *
+         * @param[in] cir Representation being verified.
+         * @param[in] start First payload index.
+         * @param[in] count Number of payload words required.
+         * @return True when the range is fully contained.
+         */
         [[nodiscard]] bool valid_extra_range(const CIR &cir, uint32_t start,
                                              uint64_t count)
         {
@@ -32,11 +57,25 @@ namespace cora::cir
                    count <= cir.extra.size() - start;
         }
 
+        /**
+         * @brief Returns true when `index` names an existing instruction.
+         *
+         * @param[in] cir Representation being verified.
+         * @param[in] index Candidate instruction index.
+         * @return True when the index is in range.
+         */
         [[nodiscard]] bool valid_ref(const CIR &cir, uint32_t index)
         {
             return cir.valid_ref(InstRef::make(index));
         }
 
+        /**
+         * @brief Formats a verifier failure for one instruction.
+         *
+         * @param[in] index Instruction index.
+         * @param[in] reason Human-readable failure reason.
+         * @return Message of the form `instruction N reason`.
+         */
         [[nodiscard]] std::string instruction_error(std::size_t index,
                                                     const char *reason)
         {
@@ -45,34 +84,71 @@ namespace cora::cir
             return message.str();
         }
 
+        /**
+         * @brief Returns true when a type carries no usable information.
+         *
+         * @param[in] info Type description.
+         * @return True for invalid, error, and unknown kinds.
+         */
         [[nodiscard]] bool is_unknown_type(const TypeInfo &info) noexcept
         {
             return info.kind == TypeKind::Invalid || info.kind == TypeKind::Error ||
                    info.kind == TypeKind::Unknown;
         }
 
+        /**
+         * @brief Returns true when a type supports numeric arithmetic.
+         *
+         * @param[in] info Type description.
+         * @return True for integer, unsigned, floating, and character types.
+         */
         [[nodiscard]] bool is_numeric(const TypeInfo &info) noexcept
         {
             return info.kind == TypeKind::Int || info.kind == TypeKind::UInt ||
                    info.kind == TypeKind::Float || info.kind == TypeKind::Char;
         }
 
+        /**
+         * @brief Returns true when a type supports integer operations.
+         *
+         * @param[in] info Type description.
+         * @return True for signed, unsigned, and character types.
+         */
         [[nodiscard]] bool is_integer(const TypeInfo &info) noexcept
         {
             return info.kind == TypeKind::Int || info.kind == TypeKind::UInt ||
                    info.kind == TypeKind::Char;
         }
 
+        /**
+         * @brief Returns true when a type is the boolean type.
+         *
+         * @param[in] info Type description.
+         * @return True for `TypeKind::Bool`.
+         */
         [[nodiscard]] bool is_bool(const TypeInfo &info) noexcept
         {
             return info.kind == TypeKind::Bool;
         }
 
+        /**
+         * @brief Returns true when a type is a pointer type.
+         *
+         * @param[in] info Type description.
+         * @return True for `TypeKind::Pointer`.
+         */
         [[nodiscard]] bool is_pointer(const TypeInfo &info) noexcept
         {
             return info.kind == TypeKind::Pointer;
         }
 
+        /**
+         * @brief Compares two types, treating unknown types as compatible.
+         *
+         * @param[in] lhs Left type.
+         * @param[in] rhs Right type.
+         * @return True when either type is unknown or both types are equal.
+         */
         [[nodiscard]] bool same_or_unknown(const TypeInfo &lhs,
                                            const TypeInfo &rhs) noexcept
         {
@@ -83,6 +159,12 @@ namespace cora::cir
             return lhs == rhs;
         }
 
+        /**
+         * @brief Returns true when a tag denotes a block or loop.
+         *
+         * @param[in] tag CIR opcode.
+         * @return True for `block` and `loop`.
+         */
         [[nodiscard]] bool is_block_tag(Inst::Tag tag) noexcept
         {
             return tag == Inst::Tag::block || tag == Inst::Tag::loop;

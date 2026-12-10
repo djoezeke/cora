@@ -1,3 +1,11 @@
+/**
+ * @file Parser.h
+ * @brief Declares the recursive-descent Cora parser and diagnostic bridge.
+ *
+ * The parser consumes a token pool produced by the lexer and appends compact
+ * nodes, extra-data words, and diagnostics to an existing `ast::AST`. It
+ * performs syntax analysis only; names and types are not resolved.
+ */
 #ifndef CORA_PARSE_PARSER_H
 #define CORA_PARSE_PARSER_H
 
@@ -11,124 +19,507 @@
 
 namespace cora::diag
 {
-class DiagnosticEngine;
+class DiagnosticEngine; ///< Sink for translated parser diagnostics.
 }
 
 namespace cora::parser
 {
 
-    using namespace cora::core;
-    using namespace cora::diag;
-    using Token = cora::Token;
-    using Tag = Token::Tag;
+    using namespace cora::core; ///< Source spans and file identities.
+    using namespace cora::diag; ///< Diagnostic IDs and severities.
+    using Token = cora::Token;  ///< Lexical token type.
+    using Tag = Token::Tag;     ///< Token tag type.
 
+    /**
+     * @brief Recursive-descent parser for one token stream.
+     *
+     * The parser borrows the destination `AST` and its token pool; both must
+     * outlive the parser. Construction does not parse; `parse()` performs the
+     * pass and returns the same tree. The parser is single-threaded.
+     *
+     * Recovery is statement- and declaration-oriented: on a syntax error the
+     * parser records a diagnostic and skips to a synchronization token when
+     * `Config::errorRecovery` is enabled.
+     */
     class Parser final
     {
     public:
+        /**
+         * @brief Creates a parser bound to `ast`.
+         *
+         * @param[in,out] ast Tree that receives nodes and diagnostics; its
+         *        token pool must already be populated.
+         * @param[in] config Parser policy.
+         */
         explicit Parser(ast::AST &ast, Config config = {});
 
+        /**
+         * @brief Parses the full token stream into `ast`.
+         *
+         * @return Const reference to the populated tree.
+         */
         [[nodiscard]] const ast::AST &parse();
+        /// @brief Returns the destination tree.
         [[nodiscard]] ast::AST &ast() noexcept { return m_ast; }
+        /// @brief Returns the destination tree.
         [[nodiscard]] const ast::AST &ast() const noexcept { return m_ast; }
 
     private:
+        /**
+         * @brief Finalizes the root node and declaration ranges.
+         */
         void finishRoot();
+        /**
+         * @brief Records a parsed top-level declaration range.
+         *
+         * @param[in] node Declaration root node.
+         * @param[in] node_begin First node index owned by the declaration.
+         * @param[in] extra_begin First extra-data index owned by the declaration.
+         */
         void addParsedDecl(ast::Node::NIndex node, std::size_t node_begin,
                            std::size_t extra_begin);
 
+        /**
+         * @brief Returns the token `lookahead` positions ahead without consuming it.
+         *
+         * @param[in] lookahead Number of tokens to skip.
+         * @return Token at the lookahead position, or `T_EOF` past the end.
+         */
         [[nodiscard]] Token peek(std::size_t lookahead = 0) const;
+        /**
+         * @brief Returns the tag `lookahead` positions ahead.
+         *
+         * @param[in] lookahead Number of tokens to skip.
+         * @return Token tag at the lookahead position.
+         */
         [[nodiscard]] Token::Tag peekTag(std::size_t lookahead = 0) const;
+        /**
+         * @brief Consumes and returns the current token.
+         *
+         * @return Consumed token, or `T_EOF` at the end.
+         */
         [[nodiscard]] Token advance();
+        /**
+         * @brief Returns true when the current token has `tag`.
+         *
+         * @param[in] tag Tag to test.
+         * @return True on a match.
+         */
         [[nodiscard]] bool check(Token::Tag tag) const;
+        /**
+         * @brief Consumes the current token when it has `tag`.
+         *
+         * @param[in] tag Tag to match.
+         * @return True when the token was consumed.
+         */
         [[nodiscard]] bool match(Token::Tag tag);
+        /**
+         * @brief Consumes `tag` or reports an expected-token error.
+         *
+         * @param[in] tag Expected tag.
+         * @return True when the token was consumed.
+         */
         [[nodiscard]] bool expect(Token::Tag tag);
+        /**
+         * @brief Returns true when the cursor is at end of input.
+         *
+         * @return True at `T_EOF`.
+         */
         [[nodiscard]] bool atEnd() const;
+        /**
+         * @brief Returns the current token cursor.
+         *
+         * @return Zero-based token index.
+         */
         [[nodiscard]] std::size_t cursor() const noexcept { return m_cursor; }
+        /**
+         * @brief Returns the AST token index of the current token.
+         *
+         * @return Token index, or `TNull` when unavailable.
+         */
         [[nodiscard]] ast::Node::TIndex currentIndex() const noexcept;
+        /**
+         * @brief Returns the AST token index of the previous token.
+         *
+         * @return Token index, or `TNull` when unavailable.
+         */
         [[nodiscard]] ast::Node::TIndex previousIndex() const noexcept;
+        /**
+         * @brief Returns the number of non-sentinel tokens.
+         *
+         * @return Content token count.
+         */
         [[nodiscard]] std::size_t contentTokenCount() const noexcept;
+        /**
+         * @brief Enforces `Config::maxErrors` by disabling emission.
+         *
+         * Called after recording a diagnostic; once the limit is reached,
+         * further errors are suppressed and recovery accelerates.
+         */
         void markLimitIfNeeded();
 
+        /**
+         * @brief Records a parser diagnostic.
+         *
+         * @param[in] id Stable diagnostic ID.
+         * @param[in] span Source range associated with the error.
+         * @param[in] message Human-readable description.
+         * @param[in] severity Diagnostic severity.
+         */
         void report(DiagID id, core::SourceSpan span, std::string message,
                     Severity severity = Severity::Error);
+        /**
+         * @brief Reports an unexpected token where `expected` was required.
+         *
+         * @param[in] expected Required token tag.
+         */
         void errorExpected(Token::Tag expected);
+        /// @brief Reports an unexpected end of input.
         void errorUnexpectedEof();
+        /**
+         * @brief Reports an unclosed delimiter.
+         *
+         * @param[in] delimiter Opening delimiter tag.
+         */
         void errorUnclosed(Token::Tag delimiter);
+        /// @brief Reports a missing semicolon as a warning.
         void warnMissingSemicolon();
+        /**
+         * @brief Returns the source span of an AST token index.
+         *
+         * @param[in] index Token index.
+         * @return Source span; invalid when the index is unavailable.
+         */
         [[nodiscard]] core::SourceSpan tokenSpan(
             ast::Node::TIndex index) const;
+        /**
+         * @brief Returns the source span of a token value.
+         *
+         * @param[in] token Token to locate.
+         * @return Source span derived from the token's byte range.
+         */
         [[nodiscard]] core::SourceSpan tokenSpan(const Token &token) const;
 
+        /// @brief Skips tokens until a statement boundary or a safe restart.
         void synchronizeStatement();
+        /// @brief Skips tokens until a top-level declaration boundary.
         void synchronizeTopLevel();
+        /// @brief Skips tokens until a struct-member boundary.
         void synchronizeMember();
 
+        /// @brief Parses every top-level declaration into the root node.
         void parseTopLevelList();
+        /**
+         * @brief Dispatches on the current token to a top-level declaration.
+         *
+         * @return Parsed declaration node, or a malformed node after recovery.
+         */
         ast::Node::NIndex parseTopLevelDecl();
+        /**
+         * @brief Parses an `import` declaration.
+         *
+         * @return Import declaration node.
+         */
         ast::Node::NIndex parseImportDecl();
+        /**
+         * @brief Parses a struct declaration.
+         *
+         * @param[in] named True when the declaration began with a name.
+         * @return Struct declaration node.
+         */
         ast::Node::NIndex parseStructDecl(bool named);
+        /**
+         * @brief Parses a `type` alias declaration.
+         *
+         * @return Type declaration node.
+         */
         ast::Node::NIndex parseTypeDecl();
+        /**
+         * @brief Parses a function declaration and body.
+         *
+         * @return Function declaration node.
+         */
         ast::Node::NIndex parseFnDecl();
+        /**
+         * @brief Parses a `let`, `var`, or `const` declaration.
+         *
+         * @param[in] consume_semicolon True to require the terminating semicolon.
+         * @return Binding declaration node.
+         */
         ast::Node::NIndex parseVarDecl(bool consume_semicolon = true);
+        /**
+         * @brief Parses `name := value` shorthand declarations.
+         *
+         * @param[in] consume_semicolon True to require the terminating semicolon.
+         * @return Binding declaration node.
+         */
         ast::Node::NIndex parseShorthandDecl(bool consume_semicolon = true);
+        /**
+         * @brief Parses one statement.
+         *
+         * @return Statement node.
+         */
         ast::Node::NIndex parseStatement();
+        /**
+         * @brief Parses a braced block.
+         *
+         * @return Block node.
+         */
         ast::Node::NIndex parseBlock();
+        /**
+         * @brief Parses a block or a single statement body.
+         *
+         * @return Body node.
+         */
         ast::Node::NIndex parseBody();
+        /**
+         * @brief Parses an `if`/`else` statement.
+         *
+         * @return Conditional node.
+         */
         ast::Node::NIndex parseIf();
+        /**
+         * @brief Parses a `while` loop.
+         *
+         * @return Loop node.
+         */
         ast::Node::NIndex parseWhile();
+        /**
+         * @brief Parses a C-style or range-based `for` loop.
+         *
+         * @return Loop node.
+         */
         ast::Node::NIndex parseFor();
+        /**
+         * @brief Parses the init/condition/step part of a C-style `for`.
+         *
+         * @return One of the loop parts, or a malformed node.
+         */
         ast::Node::NIndex parseForInit();
+        /**
+         * @brief Parses a `return` statement.
+         *
+         * @return Return node.
+         */
         ast::Node::NIndex parseReturn();
+        /**
+         * @brief Parses `break` or `continue`.
+         *
+         * @param[in] is_break True for `break`, false for `continue`.
+         * @return Jump node.
+         */
         ast::Node::NIndex parseBreak(bool is_break);
+        /**
+         * @brief Parses a `continue` statement.
+         *
+         * @return Continue node.
+         */
         ast::Node::NIndex parseContinue();
+        /**
+         * @brief Parses a `defer` statement.
+         *
+         * @return Defer node.
+         */
         ast::Node::NIndex parseDefer();
+        /**
+         * @brief Parses an expression used as a statement.
+         *
+         * @return Expression statement node.
+         */
         ast::Node::NIndex parseExpressionStatement();
 
+        /**
+         * @brief Parses the parameter list, return type, and body of a function.
+         *
+         * @param[in] start_token Token index where the function declaration begins.
+         * @param[in] allow_name True when a name may follow `fn`.
+         * @return Function declaration node.
+         */
         ast::Node::NIndex parseFnRest(ast::Node::TIndex start_token,
                                       bool allow_name);
+        /**
+         * @brief Parses one function parameter.
+         *
+         * @param[in] named True when parameters carry names.
+         * @return Parameter node.
+         */
         ast::Node::NIndex parseParam(bool named);
+        /**
+         * @brief Parses a parenthesized parameter list.
+         *
+         * @param[in] named True when parameters carry names.
+         * @return Parameter nodes in source order.
+         */
         std::vector<ast::Node::NIndex> parseParamList(bool named);
+        /// @brief Skips a generic parameter list, if present.
         void skipGenericParams();
+        /// @brief Skips a generic argument list, if present.
         void skipGenericArgs();
+        /**
+         * @brief Parses one struct field or method.
+         *
+         * @return Member node.
+         */
         ast::Node::NIndex parseStructMember();
+        /**
+         * @brief Returns true when the cursor starts generic arguments.
+         *
+         * @return True when `<` begins a plausible generic argument list.
+         */
         [[nodiscard]] bool looksLikeGenericArgs() const;
+        /**
+         * @brief Returns true when token `index` spells `text`.
+         *
+         * @param[in] index Token index.
+         * @param[in] text Expected identifier text.
+         * @return True on an exact match.
+         */
         [[nodiscard]] bool isIdentifierText(std::size_t index,
                                             std::string_view text) const;
 
+        /**
+         * @brief Parses a Pratt-style expression.
+         *
+         * @param[in] min_precedence Minimum binding power to consume.
+         * @param[in] allow_struct_init True to allow `Name{...}` literals.
+         * @return Expression node.
+         */
         ast::Node::NIndex parseExpression(int min_precedence = 1,
                                           bool allow_struct_init = true);
+        /**
+         * @brief Parses a unary or prefix expression.
+         *
+         * @param[in] allow_struct_init True to allow struct literals.
+         * @return Expression node.
+         */
         ast::Node::NIndex parseUnary(bool allow_struct_init);
+        /**
+         * @brief Parses postfix projections, calls, and indexing.
+         *
+         * @param[in] base Already-parsed base expression.
+         * @param[in] allow_struct_init True to allow struct literals.
+         * @return Expression node with postfix operators applied.
+         */
         ast::Node::NIndex parsePostfix(ast::Node::NIndex base,
                                        bool allow_struct_init);
+        /**
+         * @brief Parses a primary expression.
+         *
+         * @param[in] allow_struct_init True to allow struct literals.
+         * @return Expression node.
+         */
         ast::Node::NIndex parsePrimary(bool allow_struct_init);
+        /**
+         * @brief Parses a struct initializer after a type name.
+         *
+         * @param[in] type Type-name node.
+         * @param[in] allow_struct_init True to allow the literal.
+         * @return Struct-initializer node.
+         */
         ast::Node::NIndex parseStructInit(ast::Node::NIndex type,
                                           bool allow_struct_init);
+        /**
+         * @brief Parses a parenthesized expression.
+         *
+         * @return Parenthesized node.
+         */
         ast::Node::NIndex parseParen();
+        /**
+         * @brief Parses an array initializer.
+         *
+         * @return Array-initializer node.
+         */
         ast::Node::NIndex parseArrayInit();
+        /**
+         * @brief Parses a call argument list.
+         *
+         * @return Argument nodes in source order.
+         */
         std::vector<ast::Node::NIndex> parseArguments();
 
+        /**
+         * @brief Parses a type annotation.
+         *
+         * @return Type node.
+         */
         ast::Node::NIndex parseType();
+        /**
+         * @brief Parses a function type annotation.
+         *
+         * @return Function-type node.
+         */
         ast::Node::NIndex parseTypeFn();
 
+        /**
+         * @brief Creates a malformed placeholder node.
+         *
+         * @return Malformed node index.
+         */
         [[nodiscard]] ast::Node::NIndex makeMalformed();
+        /**
+         * @brief Appends a node with an explicit token range.
+         *
+         * @param[in] tag Node kind.
+         * @param[in] main_token Primary token.
+         * @param[in] data Tag-specific payload.
+         * @param[in] first First token owned by the node.
+         * @param[in] last Last token owned by the node.
+         * @return Node index.
+         */
         [[nodiscard]] ast::Node::NIndex makeNode(
             ast::Node::Tag tag, ast::Node::TIndex main_token,
             const ast::Node::Data &data, ast::Node::TIndex first,
             ast::Node::TIndex last);
+        /**
+         * @brief Returns the binding power of a binary operator.
+         *
+         * @param[in] tag Operator token.
+         * @return Precedence; zero when the token is not binary.
+         */
         [[nodiscard]] static int precedence(Token::Tag tag) noexcept;
+        /**
+         * @brief Returns true when a binary operator is right-associative.
+         *
+         * @param[in] tag Operator token.
+         * @return True for right-associative operators.
+         */
         [[nodiscard]] static bool rightAssociative(Token::Tag tag) noexcept;
+        /**
+         * @brief Returns true when a token is an assignment operator.
+         *
+         * @param[in] tag Token to classify.
+         * @return True for simple and compound assignments.
+         */
         [[nodiscard]] static bool isAssignment(Token::Tag tag) noexcept;
+        /**
+         * @brief Returns true when a token can begin an expression.
+         *
+         * @param[in] tag Token to classify.
+         * @return True for expression-start tokens.
+         */
         [[nodiscard]] static bool startsExpression(Token::Tag tag) noexcept;
+        /**
+         * @brief Returns true when a token can begin a declaration.
+         *
+         * @param[in] tag Token to classify.
+         * @return True for declaration-start tokens.
+         */
         [[nodiscard]] static bool startsDeclaration(Token::Tag tag) noexcept;
 
-        ast::AST &m_ast;
-        Config m_config;
-        std::size_t m_cursor = 0;
-        std::size_t m_limit = 0;
-        bool m_emitting = true;
-        std::vector<ast::Node::NIndex> m_topLevel;
+        ast::AST &m_ast; ///< Destination tree, borrowed.
+        Config m_config; ///< Parser policy.
+        std::size_t m_cursor = 0; ///< Current token index.
+        std::size_t m_limit = 0;  ///< Error limit threshold.
+        bool m_emitting = true;   ///< False after the error limit is reached.
+        std::vector<ast::Node::NIndex> m_topLevel; ///< Parsed top-level nodes.
     };
 
+    /**
+     * @brief Translates an AST's parse errors into rich diagnostics.
+     *
+     * @param[in] ast Tree whose `errors` vector is read.
+     * @param[in,out] diagnostics Engine that receives the diagnostics.
+     */
     void reportDiagnostics(const ast::AST &ast,
                            cora::diag::DiagnosticEngine &diagnostics);
 

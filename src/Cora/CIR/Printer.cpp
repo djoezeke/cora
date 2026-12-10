@@ -1,3 +1,12 @@
+/**
+ * @file Printer.cpp
+ * @brief Implements the human-readable CIR text renderer.
+ *
+ * The printer decodes packed instruction payloads, resolves string-table
+ * references, and emits one instruction per line. It is read-only and does not
+ * require typed metadata, so it can dump both legacy and fully typed CIR.
+ */
+
 #include <Cora/CIR/Printer.h>
 
 #include <cstring>
@@ -8,6 +17,12 @@ namespace cora::cir
 {
     namespace
     {
+        /**
+         * @brief Prints an instruction reference as `%N` or `void`.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] index Instruction index, or `UINT32_MAX` for none.
+         */
         void print_ref(std::ostream &out, uint32_t index)
         {
             if (index == UINT32_MAX)
@@ -20,11 +35,26 @@ namespace cora::cir
             }
         }
 
+        /**
+         * @brief Prints a quoted string from the CIR string pool.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] cir Representation owning the string pool.
+         * @param[in] offset Offset into the string pool.
+         */
         void print_string(std::ostream &out, const CIR &cir, uint32_t offset)
         {
             out << std::quoted(cir.null_terminated_string(offset));
         }
 
+        /**
+         * @brief Prints a comma-separated list of instruction references.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] cir Representation owning the extra payload table.
+         * @param[in] start First payload index.
+         * @param[in] count Number of references to print.
+         */
         void print_ref_list(std::ostream &out, const CIR &cir, uint32_t start,
                             uint32_t count)
         {

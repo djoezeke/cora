@@ -1,3 +1,12 @@
+/**
+ * @file Builder.cpp
+ * @brief Implements the `Builder` emission facade.
+ *
+ * Every method forwards to `CIR::push_with_src` after encoding its operands.
+ * The helpers below pack two 32-bit references and centralize the forwarding
+ * so emission stays allocation-free once capacity is reserved.
+ */
+
 #include <Cora/CIR/Builder.h>
 
 #include <cstring>
@@ -9,11 +18,27 @@ namespace cora::cir
 
     namespace
     {
+        /**
+         * @brief Packs two instruction references into one 64-bit payload.
+         *
+         * @param[in] lhs Low 32-bit reference.
+         * @param[in] rhs High 32-bit reference.
+         * @return Packed payload with `lhs` in the low word.
+         */
         uint64_t pack(InstRef lhs, InstRef rhs) noexcept
         {
             return (static_cast<uint64_t>(rhs.index) << 32) | lhs.index;
         }
 
+        /**
+         * @brief Appends an instruction with an explicit source location.
+         *
+         * @param[in,out] cir Destination representation.
+         * @param[in] tag Opcode to emit.
+         * @param[in] data Opcode-specific payload.
+         * @param[in] src Lazy source location.
+         * @return Reference to the emitted instruction.
+         */
         InstRef push_with_src(CIR &cir, Inst::Tag tag, Inst::Data data,
                               LazySrcLoc src)
         {

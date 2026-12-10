@@ -1,65 +1,114 @@
 # Source-to-CIR design notes
 
-This work completes lowering for the constructs used by `example/basic.cora`
-and prints the generated CIR. It does not implement semantic analysis,
-optimization, or machine-code generation.
+These notes describe the current source-to-CIR pipeline and the incremental
+compilation layer. They supersede earlier limitations that predated typed CIR,
+CFG metadata, expanded lowering coverage, and the
+`Compilation`/`CompUnit`/`Module` architecture.
+
+## Implemented
+
+- **Typed CIR.** `CIR::type_table` holds interned structural `TypeInfo`
+  descriptions, and `CIR::value_info` records a type plus an `is_place` flag per
+  instruction. `Verifier` checks operand and result types for arithmetic,
+  comparisons, branches, loads, stores, casts, and address operations, and it
+  rejects stores into values that are not places.
+- **CFG metadata and validation.** Blocks and loops carry `BlockInfo` with a
+  `TerminatorKind`, successor edges, and reserved block arguments.
+  `CIR::validate_cfg` checks block reachability, edge targets, terminator
+  placement, and loop termination.
+- **Broad lowering coverage.** Lowering handles named functions, methods,
+  prototypes, parameters, locals and `const` bindings, the parsed binary and
+  compound-assignment operators, `if`/`while`/C-style `for`/range-`for`,
+  `break`/`continue`, `defer` (reverse order at scope exit), structs with fields
+  and methods, struct/array initializers, field and index places, and
+  address/dereference operations. Unary `+` is the one parsed unary form that
+  lowering still rejects.
+- **Resolved symbol references.** When a `support::InternPool` is supplied,
+  top-level names are emitted as `symbol_ref` instructions carrying canonical
+  `SymbolId`s. Without a pool they remain textual `symbol` instructions.
+- **Complete literal decoding and range checks.** Integer literals support
+  prefixes, digit separators, and target suffixes, and suffixed values are
+  checked against the declared width and signedness. Float literals support
+  decimal, hexadecimal, and suffixes; string and character literals decode C
+  escapes, octal, `\x`, `\u`, `\U`, and `\u{...}` with UTF-8 validation.
+- **Compilation layer.** `core::SourceManager` provides stable file IDs, line
+  tables, revisions, and thread-safe buffers. `support::InternPool` canonicalizes
+  strings, symbols, types, comptime values, and the file dependency graph.
+  `diag::DiagnosticEngine` buffers and renders rich diagnostics from workers.
+- **Module and unit model.** `Module` owns package files, ordered search
+  directories, a cache path, and explicit import links. `CompUnit` tracks a
+  per-file `Unloaded -> Loaded -> Parsed -> Lowered -> Verified` state machine,
+  resolves imports, builds a dependency-first order, detects cycles, and
+  invalidates transitive importers. `Compilation` owns the shared services,
+  registers roots, and runs serial or `JobScheduler`-parallel phases.
+- **Serialization.** The CIR disk format writes the instruction stream, payload
+  words, strings, lazy source records, and the typed-value/CFG/type tables.
+  `Writer` verifies the CIR before writing.
 
 ## Current limitations
 
-- **CIR values are untyped.** Types are retained as interned strings on
-  parameters, stack slots, and functions, but operations do not carry or verify
-  operand/result types. Invalid combinations can therefore pass CIR verification.
-- **Control flow is only partially specified.** `loop`, `condbr`, and `block`
-  are compact nodes containing instruction references, but there is no formal
-  block/terminator model, CFG validation, phi/block-argument mechanism, or
-  explicit execution rule for reevaluating loop condition expressions.
-- **Lowering has narrow source coverage.** The current lowerer handles named
-  functions, locals, basic expressions, assignments, conditionals, C-style
-  `for`, and address/dereference operations needed by the examples. `while`,
-  range-for, break/continue, defer, structs, arrays, field/index places, and
-  many unary/assignment operators still need lowering.
-- **Place and value rules are implicit.** Address-of, dereference, load, and
-  store work for the supported pointer example, but the IR does not define a
-  typed place abstraction or ownership/aliasing rules. More complex assignment
-  targets are rejected.
-- **Scopes are string-keyed maps.** Name resolution and duplicate/shadowing
-  diagnostics are not part of lowering; unresolved identifiers are emitted as
-  symbols. A resolved symbol table should be supplied by a semantic pass.
-- **Literal decoding is incomplete.** Escape processing only covers a small
-  subset, and character literals are limited to one byte. Numeric suffixes,
-  arbitrary precision, and target-specific widths are not represented.
-- **CIR records are now physically packed, but payloads remain separate.**
-  Instructions are contiguous 9-byte records, with variable payloads, strings,
-  and 5-byte lazy source records in separate indexed sections. The owning
-  representation uses vectors; reserve adequate capacity before emission to
-  avoid growth allocations.
-- **Mapped access is read-only and borrowed.** `CIRView` validates and reads a
-  complete serialized image without copying or allocating, but the caller must
-  keep the backing memory mapped/alive. The owning `Reader::read` still copies
-  sections into vectors.
-- **The disk format is versioned little-endian.** The writer and owning reader
-  currently require a little-endian host. `CIRView` decodes the wire format
-  explicitly, but the format still needs compatibility tests across compiler
-  versions and architectures before cache files are treated as durable.
-- **Source file identity is module-level.** CIR stores a file ID, path string,
-  and per-instruction lazy location record. Multi-file modules and richer
-  spans (end offsets, macro expansion/include provenance) need a file table and
-  expanded source metadata.
+- **There is no semantic-analysis pass.** Local scopes are still
+  `std::string`-keyed maps in `Lowerer`, so duplicate declarations, shadowing
+  rules, and unresolved-name diagnostics are not enforced. Imports are resolved
+  to file IDs only; selected-import syntax (`"m::{a, b}"`) is parsed and the
+  selected names are retained on the import request and recorded as symbol
+  dependencies, but imported declarations are not linked into the importer's
+  CIR. Cross-file symbol/type resolution, visibility, overload resolution, and
+  trait/generic checking are future work.
+- **Type checking is best-effort metadata checking.** The verifier skips type
+  checks when `value_info` is empty for compatibility, and treats `Invalid`,
+  `Error`, and `Unknown` types as compatible with anything. Source-level
+  conversions and numeric semantics are only partially modeled. A literal
+  suffix stamps a CIR type and is range-checked against the declared width and
+  signedness, but integer payloads are stored as `int64_t`, so positive `u64`
+  literals above `INT64_MAX` are rejected rather than represented faithfully.
+- **CFG block arguments are reserved but unused.** Lowering does not emit phi
+  or block-argument values, and the verifier does not check dominance,
+  use-before-definition, or edge argument counts. Ordinary blocks may fall
+  through without an explicit terminator; only loops are required to terminate.
+- **Some syntax is parsed but skipped during lowering.** `type` declarations
+  (aliases) are ignored, and unsupported top-level declarations, statements, or
+  expressions raise `LoweringError` rather than degrading gracefully. There are
+  no source-level casts beyond the coercions inserted by lowering.
+- **Literal support is host-width, not arbitrary precision.** Integers are
+  limited to 64 bits and floats to `double`; decimal evaluation relies on the
+  standard library. The decoder is Unicode-correct but does not implement
+  arbitrary-precision comptime arithmetic or exact decimal rounding.
+- **CIR storage is packed with side tables.** Instructions are contiguous
+  9-byte records; payloads, strings, lazy locations, value metadata, CFG
+  metadata, and types live in separate indexed vectors. Callers should reserve
+  capacity before bulk emission to avoid growth allocations, and every internal
+  reference is invalidated by reallocation of the corresponding vector.
+- **Serialized CIR is single-file and versioned.** The disk header stores one
+  `source_file_id` and one path, and each instruction stores a lazy start
+  location, not a full span. Multi-file grouping lives in `CompUnit`; include,
+  macro-expansion, and end-offset provenance are not represented. The owning
+  reader/writer require a little-endian host, and compatibility across compiler
+  versions and architectures is not yet covered by tests.
+- **Firmware-style mapped access is read-only.** `CIRView` validates and reads a
+  complete serialized image without copying, but the caller must keep the
+  backing memory alive; the owning `Reader` copies sections into vectors.
+- **There is no persistent cache.** `Module::cache_dir` and the
+  `CompilationOptions` cache roots are plumbed through, but no parse or CIR
+  artifacts are written or reused. Incremental state is in-memory only, so a
+  fresh process reparses everything.
+- **The CLI still uses the legacy pipeline.** `Driver::run` constructs
+  `driver::Unit`; the newer `Compilation` API is not yet wired into the `cora`
+  executable, so CLI incremental/parallel behavior is the older schedule.
 
 ## Recommended next steps
 
-1. Define typed CIR values and places, and verify operand/result types during
-   construction or in `Verifier`.
-2. Specify structured control-flow semantics (including loop condition
-   reevaluation), or introduce explicit basic blocks, terminators, and block
-   arguments. Add CFG validation before expanding control-flow lowering.
-3. Move name/type resolution into a semantic pass and lower resolved symbol IDs
-   instead of looking up source names in per-function string maps.
-4. Implement remaining statement and aggregate forms in small groups, with
-   source-to-CIR tests for each grammar construct.
-5. Centralize literal decoding and preserve arbitrary Unicode scalar values and
-   numeric suffix/type information.
-6. Generalize the module-level source identity into a multi-file table and
-   preserve end offsets, macro expansion, and include provenance.
-7. Add mapped-file integration, cross-architecture serialization tests, and
-   malformed-image fuzzing before enabling cache reuse.
+1. Add a semantic pass that resolves names and types across modules, enforces
+   visibility and shadowing, and feeds canonical declaration IDs into lowering.
+2. Complete type semantics: aliases, explicit casts, conversion rules, wider
+   integer payloads, and layout/ABI rules beyond struct field offsets.
+3. Either consume block arguments/phi values or remove them, and extend the
+   verifier with dominance and edge-argument checks.
+4. Add disk caching keyed by source hash and dependency signatures, with
+   cross-version, cross-architecture, and malformed-image fuzz coverage.
+5. Generalize CIR source identity to a multi-file table and preserve full spans
+   plus include/macro provenance.
+6. Wire `Compilation` into the CLI so `--jobs` and incremental rebuilds use the
+   new unit model, then keep the legacy `Unit` only as a compatibility shim.
+7. Extend lowering to type aliases, imported declarations, and any remaining
+   grammar forms, with one source-to-CIR test per construct.

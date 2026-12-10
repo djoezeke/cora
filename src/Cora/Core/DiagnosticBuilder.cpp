@@ -1,3 +1,13 @@
+/**
+ * @file DiagnosticBuilder.cpp
+ * @brief Implements builder construction, move semantics, RAII submission, and
+ *        early `emit()`.
+ *
+ * An inactive builder owns no engine and its destructor is a no-op. Move
+ * assignment submits any diagnostic already owned by the destination before
+ * taking the source's state, so diagnostics are never silently dropped.
+ */
+
 #include <Cora/Core/DiagnosticBuilder.h>
 
 #include <Cora/Core/DiagnosticEngine.h>

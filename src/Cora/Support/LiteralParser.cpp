@@ -1,3 +1,13 @@
+/**
+ * @file LiteralParser.cpp
+ * @brief Implements integer/float decoding, escape processing, UTF-8
+ *        validation, and quoted literal decoding.
+ *
+ * Helpers report failures through an optional `LiteralError` and never throw.
+ * Numeric parsing checks overflow before each multiply/add, and escapes reject
+ * surrogates and values above `U+10FFFF` rather than truncating them.
+ */
+
 #include <Cora/Support/LiteralParser.h>
 
 #include <algorithm>
@@ -11,6 +21,13 @@ namespace cora::support
 {
     namespace
     {
+        /**
+         * @brief Stores a failure message when an error sink is supplied.
+         *
+         * @param[out] error Optional error sink.
+         * @param[in] message Failure reason.
+         * @param[in] offset Byte offset where decoding failed.
+         */
         void set_error(LiteralError *error, std::string message,
                        std::size_t offset = 0)
         {
@@ -21,11 +38,23 @@ namespace cora::support
             }
         }
 
+        /**
+         * @brief Returns true for an ASCII decimal digit.
+         *
+         * @param[in] ch Character to test.
+         * @return True for `0`-`9`.
+         */
         [[nodiscard]] bool is_digit(char ch) noexcept
         {
             return ch >= '0' && ch <= '9';
         }
 
+        /**
+         * @brief Returns the numeric value of one hexadecimal digit.
+         *
+         * @param[in] ch Character to decode.
+         * @return Value in `[0, 15]`, or `-1` when not a hex digit.
+         */
         [[nodiscard]] int hex_value(char ch) noexcept
         {
             if (ch >= '0' && ch <= '9')
@@ -43,6 +72,12 @@ namespace cora::support
             return -1;
         }
 
+        /**
+         * @brief Removes every `_` digit separator.
+         *
+         * @param[in] text Numeric text.
+         * @return Text without separators.
+         */
         [[nodiscard]] std::string remove_separators(std::string_view text)
         {
             std::string result;
@@ -57,14 +92,28 @@ namespace cora::support
             return result;
         }
 
+        /**
+         * @brief One recognized numeric type suffix.
+         */
         struct Suffix
         {
-            std::string_view text;
-            unsigned bit_width;
-            bool is_signed;
-            bool floating;
+            std::string_view text; ///< Suffix spelling such as `u8`.
+            unsigned bit_width;    ///< Target width in bits.
+            bool is_signed;        ///< Signedness of the target type.
+            bool floating;         ///< True for `f32`/`f64`.
         };
 
+        /**
+         * @brief Matches a known numeric suffix at the end of `text`.
+         *
+         * Hexadecimal integers whose trailing digits resemble `f32`/`f64` are
+         * not reinterpreted when `allow_float` is false.
+         *
+         * @param[in] text Literal text.
+         * @param[out] body Literal text with the suffix removed.
+         * @param[in] allow_float True to consider floating-point suffixes.
+         * @return Matched suffix, or null when none applies.
+         */
         [[nodiscard]] const Suffix *match_suffix(std::string_view text,
                                                  std::string_view &body,
                                                  bool allow_float) noexcept
@@ -110,6 +159,15 @@ namespace cora::support
             return nullptr;
         }
 
+        /**
+         * @brief Parses digits in `base` with overflow checking.
+         *
+         * @param[in] text Digits only; separators must already be removed.
+         * @param[in] base Numeric base in `[2, 16]`.
+         * @param[out] value Parsed value on success.
+         * @return True when every character is a valid digit and no overflow
+         *         occurs.
+         */
         [[nodiscard]] bool parse_unsigned_digits(std::string_view text,
                                                  unsigned base,
                                                  std::uint64_t &value) noexcept
@@ -138,6 +196,18 @@ namespace cora::support
             return true;
         }
 
+        /**
+         * @brief Decodes one UTF-8 scalar at `index`.
+         *
+         * Rejects overlong forms, surrogates, values above `U+10FFFF`,
+         * truncated sequences, and invalid continuation bytes.
+         *
+         * @param[in] text Source bytes.
+         * @param[in] index Offset of the first sequence byte.
+         * @param[out] value Decoded scalar on success.
+         * @param[out] length Encoded byte length on success.
+         * @return True when a valid scalar was decoded.
+         */
         [[nodiscard]] bool decode_utf8(std::string_view text, std::size_t index,
                                        char32_t &value,
                                        std::size_t &length) noexcept
@@ -201,6 +271,18 @@ namespace cora::support
             return true;
         }
 
+        /**
+         * @brief Decodes one backslash escape starting at `index`.
+         *
+         * Supports C short escapes, one to three octal digits, `\xNN`,
+         * `\uXXXX`, `\UXXXXXXXX`, and `\u{...}`.
+         *
+         * @param[in] text Quoted-literal text.
+         * @param[in,out] index Offset of the backslash; advanced past the
+         *        consumed escape on success.
+         * @param[out] value Decoded scalar on success.
+         * @return True when the escape is complete and in range.
+         */
         [[nodiscard]] bool parse_escape(std::string_view text, std::size_t &index,
                                         char32_t &value)
         {
@@ -347,6 +429,14 @@ namespace cora::support
             }
         }
 
+        /**
+         * @brief Decodes the body of a quoted string or character literal.
+         *
+         * @param[in] text Literal text including both quotes.
+         * @param[in] quote Required opening/closing quote character.
+         * @param[out] error Optional failure details.
+         * @return Decoded scalars, or `std::nullopt` on a malformed literal.
+         */
         [[nodiscard]] std::optional<std::vector<char32_t>>
         decode_quoted(std::string_view text, char quote, LiteralError *error)
         {

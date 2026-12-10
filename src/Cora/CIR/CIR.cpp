@@ -1,3 +1,14 @@
+/**
+ * @file CIR.cpp
+ * @brief Implements instruction emission, string/type interning, lazy source
+ *        resolution, CFG validation, and the borrowed `CIRView` decoder.
+ *
+ * The implementation keeps the nine-byte instruction layout contiguous and
+ * stores variable-length data in parallel tables. Serialized images are
+ * decoded explicitly in little-endian order so the borrowed view is
+ * independent of host alignment and endianness.
+ */
+
 #include <Cora/CIR/CIR.h>
 
 #include <limits>
@@ -10,8 +21,15 @@ namespace cora::cir
 {
     namespace
     {
+        /// Size in bytes of the fixed serialized image header.
         constexpr size_t kDiskHeaderSize = 36;
 
+        /**
+         * @brief Decodes a 32-bit little-endian word.
+         *
+         * @param[in] bytes Pointer to four encoded bytes.
+         * @return Decoded host-order value.
+         */
         uint32_t read_u32_le(const std::byte *bytes) noexcept
         {
             return std::to_integer<uint32_t>(bytes[0]) |
@@ -20,6 +38,12 @@ namespace cora::cir
                    (std::to_integer<uint32_t>(bytes[3]) << 24);
         }
 
+        /**
+         * @brief Decodes a 64-bit little-endian word.
+         *
+         * @param[in] bytes Pointer to eight encoded bytes.
+         * @return Decoded host-order value.
+         */
         uint64_t read_u64_le(const std::byte *bytes) noexcept
         {
             uint64_t value = 0;
@@ -32,6 +56,17 @@ namespace cora::cir
             return value;
         }
 
+        /**
+         * @brief Returns true when `offset` starts a null-terminated string
+         *        inside the serialized string section.
+         *
+         * @param[in] bytes Complete serialized image.
+         * @param[in] strings_offset Byte offset of the string section.
+         * @param[in] strings_size Size of the string section in bytes.
+         * @param[in] offset Candidate offset within the string section.
+         * @return True when the offset is in range and terminates before the
+         *         section ends.
+         */
         bool valid_string_offset(std::span<const std::byte> bytes,
                                  size_t strings_offset, uint32_t strings_size,
                                  uint32_t offset) noexcept

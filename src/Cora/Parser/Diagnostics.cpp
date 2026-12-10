@@ -1,3 +1,13 @@
+/**
+ * @file Diagnostics.cpp
+ * @brief Implements translation of recorded AST parse errors into rich
+ *        `DiagnosticEngine` records.
+ *
+ * Each error keeps its stable diagnostic ID and span; parser-phase errors gain
+ * a generic corrective help note. Inactive diagnostics (suppressed by the
+ * engine) are skipped without consuming builder state.
+ */
+
 #include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Parser/Parser.h>
 

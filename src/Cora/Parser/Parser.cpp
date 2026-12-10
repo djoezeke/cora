@@ -1,3 +1,15 @@
+/**
+ * @file Parser.cpp
+ * @brief Implements the recursive-descent parser, Pratt expression parsing,
+ *        error recovery, and top-level declaration ranges.
+ *
+ * The implementation classifies tokens with small stateless helpers, builds
+ * compact nodes through `makeNode`, and records one `DeclInfo` per top-level
+ * declaration for incremental reuse. Every parse routine is bounded by the
+ * configured error limit; recovery skips to declaration, statement, or member
+ * boundaries rather than aborting the file.
+ */
+
 #include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Lexer/TokenNames.h>
 #include <Cora/Parser/Parser.h>
@@ -15,26 +27,51 @@ namespace cora::parser
 {
     namespace
     {
-        using ast::Node;
-        using Tag = Token::Tag;
+        using ast::Node;       ///< Short alias for AST node types.
+        using Tag = Token::Tag; ///< Short alias for lexer token tags.
 
+        /**
+         * @brief Returns true when `index` names a real node.
+         *
+         * @param[in] index Candidate node index.
+         * @return True unless `index` is `NNull`.
+         */
         [[nodiscard]] bool isNode(Node::NIndex index) noexcept
         {
             return index != Node::NNull;
         }
 
+        /**
+         * @brief Returns true when `tag` is a closing delimiter.
+         *
+         * @param[in] tag Token tag.
+         * @return True for `)`, `]`, and `}`.
+         */
         [[nodiscard]] bool isClosing(Tag tag) noexcept
         {
             return tag == Tag::T_RPAREN || tag == Tag::T_RBRACKET ||
                    tag == Tag::T_RCURLY;
         }
 
+        /**
+         * @brief Returns true when `tag` is an opening delimiter.
+         *
+         * @param[in] tag Token tag.
+         * @return True for `(`, `[`, and `{`.
+         */
         [[nodiscard]] bool isOpen(Tag tag) noexcept
         {
             return tag == Tag::T_LPAREN || tag == Tag::T_LBRACKET ||
                    tag == Tag::T_LCURLY;
         }
 
+        /**
+         * @brief Returns true when `tag` denotes a literal value.
+         *
+         * @param[in] tag Token tag.
+         * @return True for numeric, string, character, boolean, and null
+         *         literals.
+         */
         [[nodiscard]] bool isLiteral(Tag tag) noexcept
         {
             return tag == Tag::T_INTLIT || tag == Tag::T_FLTLIT ||
@@ -43,6 +80,12 @@ namespace cora::parser
                    tag == Tag::T_NULLLIT;
         }
 
+        /**
+         * @brief Returns true when `tag` is an assignment operator.
+         *
+         * @param[in] tag Token tag.
+         * @return True for `=`, compound assignments, and `:=`.
+         */
         [[nodiscard]] bool isAssignmentOperator(Tag tag) noexcept
         {
             switch (tag)
@@ -65,6 +108,13 @@ namespace cora::parser
             }
         }
 
+        /**
+         * @brief Returns true when `tag` may prefix a unary expression.
+         *
+         * @param[in] tag Token tag.
+         * @return True for sign, logical, bitwise, address, dereference, and
+         *         increment/decrement prefixes.
+         */
         [[nodiscard]] bool isUnaryPrefix(Tag tag) noexcept
         {
             switch (tag)
@@ -83,6 +133,12 @@ namespace cora::parser
             }
         }
 
+        /**
+         * @brief Returns true when `tag` ends a statement during recovery.
+         *
+         * @param[in] tag Token tag.
+         * @return True for `;`, `}`, and end of file.
+         */
         [[nodiscard]] bool isStatementBoundary(Tag tag) noexcept
         {
             switch (tag)
@@ -96,6 +152,12 @@ namespace cora::parser
             }
         }
 
+        /**
+         * @brief Returns true when `tag` can begin a top-level declaration.
+         *
+         * @param[in] tag Token tag.
+         * @return True for import, type, function, and binding keywords.
+         */
         [[nodiscard]] bool isDeclarationStarter(Tag tag) noexcept
         {
             switch (tag)
@@ -116,6 +178,13 @@ namespace cora::parser
             }
         }
 
+        /**
+         * @brief Returns true when `tag` can begin an expression.
+         *
+         * @param[in] tag Token tag.
+         * @return True for literals, prefix operators, identifiers, grouping,
+         *         array/struct literals, and anonymous functions.
+         */
         [[nodiscard]] bool isExpressionStarter(Tag tag) noexcept
         {
             if (isLiteral(tag) || isUnaryPrefix(tag))

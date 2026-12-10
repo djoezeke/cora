@@ -1,3 +1,11 @@
+/**
+ * @file Token.cpp
+ * @brief Implements the X-macro-driven token spelling and display tables.
+ *
+ * Both lookups cover every generated tag group plus the range markers, so
+ * diagnostics can name any token without maintaining a second list.
+ */
+
 #include <Cora/Lexer/TokenNames.h>
 
 namespace cora

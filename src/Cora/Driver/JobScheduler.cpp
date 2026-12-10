@@ -1,3 +1,14 @@
+/**
+ * @file JobScheduler.cpp
+ * @brief Implements dependency tracking, priority-ordered dispatching, failure
+ *        propagation, cancellation, and worker lifecycle.
+ *
+ * Every public operation locks `mutex_`; worker threads only hold it while
+ * mutating bookkeeping, never while running a job function. Finishing a job
+ * pushes newly runnable dependents onto the ready queue under the same lock
+ * and notifies both the worker and idle condition variables.
+ */
+
 #include <Cora/Driver/JobScheduler.h>
 
 #include <algorithm>

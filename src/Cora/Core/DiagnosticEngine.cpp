@@ -1,3 +1,14 @@
+/**
+ * @file DiagnosticEngine.cpp
+ * @brief Implements policy queries, thread-safe ingestion, error-limit
+ *        handling, emitter fan-out, and flush/finish finalization.
+ *
+ * `report` applies `-w`/`-Werror`, updates atomic counters, injects the
+ * one-time limit notice, and buffers accepted diagnostics. Emission is
+ * serialized by `flush_mutex_`; the emitter list is snapshotted under its own
+ * mutex so emitters can attach concurrently.
+ */
+
 #include <Cora/Core/DiagnosticEmitter.h>
 #include <Cora/Core/DiagnosticEngine.h>
 
@@ -8,6 +19,13 @@ namespace cora::diag
 {
     namespace
     {
+        /**
+         * @brief Orders diagnostics by file, then start offset, then end offset.
+         *
+         * @param[in] lhs Left diagnostic.
+         * @param[in] rhs Right diagnostic.
+         * @return True when `lhs` should be emitted before `rhs`.
+         */
         [[nodiscard]] bool less_diagnostic(const Diagnostic &lhs,
                                            const Diagnostic &rhs) noexcept
         {

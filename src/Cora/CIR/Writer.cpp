@@ -1,3 +1,13 @@
+/**
+ * @file Writer.cpp
+ * @brief Implements CIR serialization into the versioned little-endian image.
+ *
+ * The writer validates the representation before emitting anything, then
+ * writes a fixed header followed by instruction records, extra payload words,
+ * the string pool, per-instruction source records, and the typed/CFG metadata
+ * section. Sizes are computed up front so the header payload length is exact.
+ */
+
 #include <Cora/CIR/Writer.h>
 #include <Cora/CIR/Verifier.h>
 
@@ -10,21 +20,33 @@ namespace cora::cir
     namespace
     {
 #pragma pack(push, 1)
+        /**
+         * @brief Fixed-size header written at the start of every image.
+         */
         struct DiskHeader
         {
             uint32_t magic = 0x32524943; // CIR2 in little-endian byte order
-            uint16_t version = 2;
-            uint16_t header_size = 36;
-            uint32_t instruction_count = 0;
-            uint32_t extra_count = 0;
-            uint32_t string_bytes_count = 0;
-            uint32_t source_file_id = 0;
-            uint32_t source_file_name_offset = 0;
-            uint64_t payload_size = 0;
+            uint16_t version = 2;              ///< Current format version.
+            uint16_t header_size = 36;         ///< Header size in bytes.
+            uint32_t instruction_count = 0;    ///< Number of instruction records.
+            uint32_t extra_count = 0;          ///< Number of extra payload words.
+            uint32_t string_bytes_count = 0;   ///< String-pool size in bytes.
+            uint32_t source_file_id = 0;       ///< Stable source-file identifier.
+            uint32_t source_file_name_offset = 0; ///< Source path string offset.
+            uint64_t payload_size = 0;         ///< Total payload bytes after header.
         };
 #pragma pack(pop)
         static_assert(sizeof(DiskHeader) == 36);
 
+        /**
+         * @brief Writes exactly `size` bytes or throws.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] data Source buffer; may be null when `size` is zero.
+         * @param[in] size Number of bytes to write.
+         * @throws std::length_error When `size` exceeds stream limits.
+         * @throws std::runtime_error When the stream rejects the write.
+         */
         void write_bytes(std::ostream &out, const void *data, size_t size)
         {
             if (size > static_cast<size_t>(
@@ -43,16 +65,34 @@ namespace cora::cir
             }
         }
 
+        /**
+         * @brief Writes a 32-bit word in host (little-endian) order.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] value Value to encode.
+         */
         void write_u32(std::ostream &out, uint32_t value)
         {
             write_bytes(out, &value, sizeof(value));
         }
 
+        /**
+         * @brief Writes a 64-bit word in host (little-endian) order.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] value Value to encode.
+         */
         void write_u64(std::ostream &out, uint64_t value)
         {
             write_bytes(out, &value, sizeof(value));
         }
 
+        /**
+         * @brief Computes the exact encoded size of the typed/CFG section.
+         *
+         * @param[in] cir Representation to measure.
+         * @return Section size in bytes, including the 20-byte subsection header.
+         */
         [[nodiscard]] uint64_t type_section_size(const CIR &cir)
         {
             uint64_t size = 20; // magic, version, type/value/block counts
@@ -76,6 +116,16 @@ namespace cora::cir
             return size;
         }
 
+        /**
+         * @brief Writes the typed-value and CFG metadata section.
+         *
+         * The section starts with the `TYPE` magic, a version word, and the
+         * type/value/block counts, followed by fixed-size type records, value
+         * records, and block records with variable-length tails.
+         *
+         * @param[in,out] out Destination stream.
+         * @param[in] cir Representation supplying the tables.
+         */
         void write_type_section(std::ostream &out, const CIR &cir)
         {
             write_u32(out, 0x45505954u); // "TYPE"

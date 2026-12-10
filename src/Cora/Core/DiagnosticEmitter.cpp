@@ -1,3 +1,13 @@
+/**
+ * @file DiagnosticEmitter.cpp
+ * @brief Implements the terminal, JSON, and LSP emitters.
+ *
+ * Terminals render aligned snippets and optional carets; JSON emits a single
+ * array framed by `[`/`]`; LSP groups diagnostics by file and emits one
+ * `publishDiagnostics` notification per file. All emitters guard their mutable
+ * state with a mutex because the engine may call them from any worker.
+ */
+
 #include <Cora/Core/DiagnosticEmitter.h>
 
 #include <algorithm>
@@ -11,6 +21,12 @@ namespace cora::diag
 {
     namespace
     {
+        /**
+         * @brief Returns the ANSI color escape for a severity.
+         *
+         * @param[in] severity Diagnostic severity.
+         * @return Escape sequence, or an empty string when uncolored.
+         */
         [[nodiscard]] const char *severity_color(Severity severity) noexcept
         {
             switch (severity)
@@ -31,6 +47,12 @@ namespace cora::diag
             return "";
         }
 
+        /**
+         * @brief Returns the ` [code]` suffix for a diagnostic.
+         *
+         * @param[in] diagnostic Diagnostic to inspect.
+         * @return Suffix, or an empty string when no code is set.
+         */
         [[nodiscard]] std::string code_suffix(const Diagnostic &diagnostic)
         {
             if (!diagnostic.has_code())
@@ -40,6 +62,15 @@ namespace cora::diag
             return " [" + diagnostic.code() + "]";
         }
 
+        /**
+         * @brief Resolves the display path for a file.
+         *
+         * @param[in] source_manager Source lookup.
+         * @param[in] file_id File to name.
+         * @param[in] absolute True to convert to an absolute filesystem path.
+         * @return Display path; absolute conversion failures keep the relative
+         *         path.
+         */
         [[nodiscard]] std::string make_path(const SourceManager &source_manager,
                                             cora::core::FileID file_id,
                                             bool absolute)

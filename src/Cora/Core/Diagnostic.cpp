@@ -1,3 +1,14 @@
+/**
+ * @file Diagnostic.cpp
+ * @brief Implements diagnostic factories, label/suggestion storage, identity
+ *        generation, and the fallback-span lookup.
+ *
+ * The file is deliberately allocation-light on empty operations: labels,
+ * hints, and suggestions are only touched when a caller adds one. `identity`
+ * builds a deduplication key from the stable code (when present), severity,
+ * and message.
+ */
+
 #include <Cora/Core/Diagnostic.h>
 
 #include <sstream>

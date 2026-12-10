@@ -1,3 +1,13 @@
+/**
+ * @file SourceManager.cpp
+ * @brief Implements file registration, path normalization, lazy line tables,
+ *        content updates, and thread-safe lookups.
+ *
+ * All public mutators take the manager mutex and delegate to `_unlocked`
+ * helpers. Reads also lock because `get_file` returns a borrowed pointer whose
+ * content may be replaced concurrently.
+ */
+
 #include <Cora/Support/SourceManager.h>
 
 #include <algorithm>
@@ -10,6 +20,13 @@ namespace cora::core
 {
     namespace
     {
+        /**
+         * @brief Reads a whole binary file.
+         *
+         * @param[in] path Filesystem path.
+         * @return File contents, or an empty string when opening or reading
+         *         fails.
+         */
         [[nodiscard]] std::string read_file_impl(const std::string &path)
         {
             std::ifstream input(path, std::ios::binary);

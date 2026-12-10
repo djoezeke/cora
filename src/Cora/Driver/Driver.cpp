@@ -1,3 +1,14 @@
+/**
+ * @file Driver.cpp
+ * @brief Implements option parsing, the JSON/text error printer, the
+ *        single-file pipeline, and the scheduled multi-file parallel run.
+ *
+ * The parallel path uses the legacy `Unit` state machine: parse jobs discover
+ * imports and submit more parse jobs, then lowering jobs are created in
+ * dependency order and wait on their imports. Output ordering is fixed by the
+ * root list so parallel execution does not reorder diagnostics or CIR.
+ */
+
 #include <Cora/AST/AST.h>
 #include <Cora/CIR/Lowering.h>
 #include <Cora/CIR/Printer.h>
@@ -28,13 +39,23 @@ namespace cora::driver
 {
     namespace
     {
+        /**
+         * @brief Outcome of matching one command-line option.
+         */
         enum class MatchResult : std::uint8_t
         {
-            NoMatch,
-            Matched,
-            MissingValue,
+            NoMatch,     ///< The argument names a different option.
+            Matched,     ///< The option matched and `value` was filled.
+            MissingValue, ///< The option matched but its value is absent.
         };
 
+        /**
+         * @brief Returns true when `text` begins with `prefix`.
+         *
+         * @param[in] text Text to inspect.
+         * @param[in] prefix Prefix to match.
+         * @return True on a prefix match.
+         */
         [[nodiscard]] bool starts_with(std::string_view text,
                                        std::string_view prefix) noexcept
         {
@@ -42,8 +63,23 @@ namespace cora::driver
                    text.substr(0, prefix.size()) == prefix;
         }
 
-        /// Match `name` / `short_name` with either a following argument or an
-        /// inline `=value` (and, for short options, `-jN`).
+        /**
+         * @brief Matches `name` / `short_name` with a following or inline value.
+         *
+         * Supports `--name value`, `--name=value`, `-n value`, and `-nVALUE`.
+         * On `Matched`, `value` references either `argv` storage or the inline
+         * suffix of the current argument; `index` advances past a consumed
+         * following argument.
+         *
+         * @param[in] argc Argument count.
+         * @param[in] argv Argument vector.
+         * @param[in,out] index Index of the current argument.
+         * @param[in] arg Current argument text.
+         * @param[in] name Long option spelling including `--`.
+         * @param[in] short_name Short spelling including `-`, or empty.
+         * @param[out] value Option value on `Matched`.
+         * @return Match outcome.
+         */
         [[nodiscard]] MatchResult match_option(int argc, char **argv, int &index,
                                                std::string_view arg,
                                                std::string_view name,
@@ -74,6 +110,14 @@ namespace cora::driver
             return MatchResult::NoMatch;
         }
 
+        /**
+         * @brief Parses a small non-negative job count.
+         *
+         * @param[in] text Decimal digits.
+         * @param[out] value Parsed value on success.
+         * @return False for empty input, non-digits, overflow, or values above
+         *         4096.
+         */
         [[nodiscard]] bool parse_size(std::string_view text,
                                       std::size_t &value) noexcept
         {
@@ -98,6 +142,12 @@ namespace cora::driver
             return true;
         }
 
+        /**
+         * @brief Escapes `"`, `\`, and control characters for JSON output.
+         *
+         * @param[in] text Raw text.
+         * @return Escaped text without surrounding quotes.
+         */
         [[nodiscard]] std::string json_escape(std::string_view text)
         {
             std::string escaped;
@@ -129,6 +179,14 @@ namespace cora::driver
             return escaped;
         }
 
+        /**
+         * @brief Writes one error in the selected diagnostic format.
+         *
+         * @param[in,out] err Error stream.
+         * @param[in] options Formatting options.
+         * @param[in] file Source path; omitted from text output when empty.
+         * @param[in] message Error text.
+         */
         void emit_error(std::ostream &err, const DriverOptions &options,
                         std::string_view file, std::string_view message)
         {
@@ -154,11 +212,25 @@ namespace cora::driver
             }
         }
 
+        /**
+         * @brief Returns the display path of a unit file.
+         *
+         * @param[in] state File state.
+         * @return Copy of the stored path.
+         */
         [[nodiscard]] std::string path_of(const FileState &state)
         {
             return state.path;
         }
 
+        /**
+         * @brief Parses and lowers one file without scheduling.
+         *
+         * @param[in] path Source path.
+         * @param[in,out] out Stream receiving the CIR dump.
+         * @param[in,out] err Stream receiving read/parse errors.
+         * @return Process exit code.
+         */
         int run_single_file(const std::string &path, std::ostream &out,
                             std::ostream &err)
         {
@@ -194,6 +266,17 @@ namespace cora::driver
             return 0;
         }
 
+        /**
+         * @brief Runs the two-phase parse/lower schedule over all inputs.
+         *
+         * Parse jobs are deduplicated by file ID; lowering jobs are ordered by
+         * the unit's topological order and depend on their imports' jobs.
+         *
+         * @param[in] options Parsed CLI configuration.
+         * @param[in,out] out Normal-output stream.
+         * @param[in,out] err Diagnostic stream.
+         * @return Process exit code.
+         */
         int run_parallel(const DriverOptions &options, std::ostream &out,
                          std::ostream &err)
         {

@@ -1,3 +1,13 @@
+/**
+ * @file Reader.cpp
+ * @brief Implements owning and borrowed deserialization of CIR images.
+ *
+ * The owning path reads the fixed header and each section into a temporary
+ * `CIR`, validates section counts and references, runs the verifier, and only
+ * then replaces the caller's representation. The borrowed path validates the
+ * image in place and decodes fields explicitly in little-endian order.
+ */
+
 #include <Cora/CIR/Reader.h>
 #include <Cora/CIR/Verifier.h>
 
@@ -12,21 +22,36 @@ namespace cora::cir
     namespace
     {
 #pragma pack(push, 1)
+        /**
+         * @brief Fixed-size serialized image header.
+         *
+         * Field values are host-order after reading because the owning reader
+         * requires a little-endian host; the borrowed view decodes explicitly.
+         */
         struct DiskHeader
         {
-            uint32_t magic = 0;
-            uint16_t version = 0;
-            uint16_t header_size = 0;
-            uint32_t instruction_count = 0;
-            uint32_t extra_count = 0;
-            uint32_t string_bytes_count = 0;
-            uint32_t source_file_id = 0;
-            uint32_t source_file_name_offset = 0;
-            uint64_t payload_size = 0;
+            uint32_t magic = 0;                ///< Format magic (`CIR2`).
+            uint16_t version = 0;              ///< Format version.
+            uint16_t header_size = 0;          ///< Header size in bytes.
+            uint32_t instruction_count = 0;    ///< Number of instruction records.
+            uint32_t extra_count = 0;          ///< Number of extra payload words.
+            uint32_t string_bytes_count = 0;   ///< String-pool size in bytes.
+            uint32_t source_file_id = 0;       ///< Stable source-file identifier.
+            uint32_t source_file_name_offset = 0; ///< Source path string offset.
+            uint64_t payload_size = 0;         ///< Total payload bytes after header.
         };
 #pragma pack(pop)
         static_assert(sizeof(DiskHeader) == 36);
 
+        /**
+         * @brief Reads exactly `size` bytes or throws.
+         *
+         * @param[in,out] input Stream positioned at the section to read.
+         * @param[out] data Destination buffer; may be null when `size` is zero.
+         * @param[in] size Number of bytes to read.
+         * @throws std::length_error When `size` exceeds stream limits.
+         * @throws std::runtime_error When the stream is truncated.
+         */
         void read_bytes(std::istream &input, void *data, size_t size)
         {
             if (size > static_cast<size_t>(
@@ -45,6 +70,12 @@ namespace cora::cir
             }
         }
 
+        /**
+         * @brief Decodes a 32-bit little-endian word.
+         *
+         * @param[in] bytes Pointer to four encoded bytes.
+         * @return Decoded host-order value.
+         */
         [[nodiscard]] uint32_t read_u32(const std::byte *bytes) noexcept
         {
             return std::to_integer<uint32_t>(bytes[0]) |
@@ -53,6 +84,12 @@ namespace cora::cir
                    (std::to_integer<uint32_t>(bytes[3]) << 24);
         }
 
+        /**
+         * @brief Decodes a 64-bit little-endian word.
+         *
+         * @param[in] bytes Pointer to eight encoded bytes.
+         * @return Decoded host-order value.
+         */
         [[nodiscard]] uint64_t read_u64(const std::byte *bytes) noexcept
         {
             uint64_t value = 0;
@@ -65,6 +102,17 @@ namespace cora::cir
             return value;
         }
 
+        /**
+         * @brief Parses the optional typed-value and CFG metadata section.
+         *
+         * Validates the section magic/version, count consistency, type
+         * references, and terminator encoding before installing the tables.
+         *
+         * @param[in,out] cir Representation receiving the metadata.
+         * @param[in] bytes Section bytes, starting at the `TYPE` magic.
+         * @throws std::runtime_error When the section is truncated, malformed,
+         *         or contains out-of-range type references.
+         */
         void read_type_section(CIR &cir, std::span<const std::byte> bytes)
         {
             if (bytes.size() < 20)

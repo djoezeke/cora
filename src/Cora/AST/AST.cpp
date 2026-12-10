@@ -1,3 +1,13 @@
+/**
+ * @file AST.cpp
+ * @brief Implements AST node construction, extra-data storage, token/span
+ *        lookup, validation, dumping, and incremental declaration copying.
+ *
+ * Incremental copying rebases node, extra-data, and token references by fixed
+ * deltas and then walks every copied payload to patch nested references and
+ * list ranges. The implementation never mutates the source tree.
+ */
+
 #include <Cora/AST/AST.h>
 
 #include <algorithm>
@@ -12,6 +22,13 @@ namespace cora::ast
 {
     namespace
     {
+        /**
+         * @brief Rebases a node reference by `delta`.
+         *
+         * @param[in] value Node reference; `NNull` is preserved.
+         * @param[in] delta Signed index delta.
+         * @return Rebased reference.
+         */
         [[nodiscard]] Node::NIndex shiftNode(Node::NIndex value,
                                              std::int64_t delta) noexcept
         {
@@ -23,6 +40,13 @@ namespace cora::ast
                 static_cast<std::int64_t>(value) + delta);
         }
 
+        /**
+         * @brief Rebases an extra-data reference by `delta`.
+         *
+         * @param[in] value Extra-data reference; `ENull` is preserved.
+         * @param[in] delta Signed index delta.
+         * @return Rebased reference.
+         */
         [[nodiscard]] Node::EIndex shiftExtra(Node::EIndex value,
                                               std::int64_t delta) noexcept
         {
@@ -34,6 +58,13 @@ namespace cora::ast
                 static_cast<std::int64_t>(value) + delta);
         }
 
+        /**
+         * @brief Rebases a token reference by `delta`.
+         *
+         * @param[in] value Token reference; `TNull` is preserved.
+         * @param[in] delta Signed index delta.
+         * @return Rebased reference.
+         */
         [[nodiscard]] Node::TIndex shiftToken(Node::TIndex value,
                                               std::int64_t delta) noexcept
         {
@@ -45,19 +76,34 @@ namespace cora::ast
                 static_cast<std::int64_t>(value) + delta);
         }
 
+        /**
+         * @brief Describes the element shape of an extra-data list.
+         */
         enum class ListKind
         {
-            Nodes,
-            FieldPairs,
+            Nodes,      ///< Plain node references.
+            FieldPairs, ///< Alternating field-name tokens and value nodes.
         };
 
+        /**
+         * @brief Pending extra-data list whose references must be rebased.
+         */
         struct ListPatch
         {
-            Node::EIndex at = Node::ENull;
-            std::uint32_t count = 0;
-            ListKind kind = ListKind::Nodes;
+            Node::EIndex at = Node::ENull; ///< First list element.
+            std::uint32_t count = 0;       ///< Number of list words.
+            ListKind kind = ListKind::Nodes; ///< Element shape.
         };
 
+        /**
+         * @brief Rebases every reference in one node payload.
+         *
+         * @param[in] tag Node tag selecting the payload layout.
+         * @param[in,out] data Payload to patch.
+         * @param[in] node_delta Delta applied to node references.
+         * @param[in] extra_delta Delta applied to extra-data references.
+         * @param[in,out] lists Accumulates lists needing element patching.
+         */
         void patchNodeData(Node::Tag tag, Node::Data &data,
                            std::int64_t node_delta, std::int64_t extra_delta,
                            std::vector<ListPatch> &lists)

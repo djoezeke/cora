@@ -1,3 +1,15 @@
+/**
+ * @file Lowering.cpp
+ * @brief Implements the source-to-CIR lowering pass.
+ *
+ * The pass walks the AST in source order, interns canonical types, emits
+ * packed instructions, and records lazy source locations. Structured control
+ * flow is lowered into blocks and branches with forward references patched
+ * once loop exits are known. No semantic analysis is performed: unknown
+ * identifiers become symbol references, and unsupported constructs either
+ * degrade to unresolved symbols or raise `LoweringError`.
+ */
+
 #include <Cora/CIR/Lowering.h>
 
 #include <Cora/Support/InternPool.h>
@@ -13,9 +25,16 @@ namespace cora::cir
 {
     namespace
     {
-        using AstNode = ast::Node;
-        using TokenTag = cora::Token::Tag;
+        using AstNode = ast::Node; ///< Short alias for AST node indices/tags.
+        using TokenTag = cora::Token::Tag; ///< Short alias for lexer token tags.
 
+        /**
+         * @brief Maps a binary token to its CIR opcode.
+         *
+         * @param[in] tag Binary operator token.
+         * @return Corresponding binary CIR opcode.
+         * @throws LoweringError When the token has no binary CIR form.
+         */
         [[nodiscard]] Inst::Tag binary_tag(TokenTag tag)
         {
             switch (tag)
@@ -61,6 +80,13 @@ namespace cora::cir
             }
         }
 
+        /**
+         * @brief Maps a compound-assignment token to its binary CIR opcode.
+         *
+         * @param[in] tag Compound-assignment token.
+         * @return Binary CIR opcode applied before the store.
+         * @throws LoweringError When the token has no compound form.
+         */
         [[nodiscard]] Inst::Tag compound_binary_tag(TokenTag tag)
         {
             switch (tag)
@@ -90,6 +116,13 @@ namespace cora::cir
             }
         }
 
+        /**
+         * @brief Returns true when `tag` denotes a literal AST node.
+         *
+         * @param[in] tag AST node tag.
+         * @return True for integer, float, string, character, boolean, and
+         *         null literals.
+         */
         [[nodiscard]] bool is_literal_node(AstNode::Tag tag) noexcept
         {
             switch (tag)
@@ -106,12 +139,74 @@ namespace cora::cir
             }
         }
 
+        /**
+         * @brief Returns true when an integer literal fits its target type.
+         *
+         * Unsuffixed literals target `i64`. Suffixed literals are checked
+         * against the declared width and signedness, with one extra negative
+         * value allowed for two's-complement minima. Because CIR payloads are
+         * signed 64-bit values, positive `u64` literals above `INT64_MAX` are
+         * rejected even though the type itself could represent them.
+         *
+         * @param[in] literal Parsed integer literal.
+         * @param[in] negative True when unary minus makes the value negative.
+         * @return True when the magnitude is representable in the target.
+         */
+        [[nodiscard]] bool integer_literal_fits(
+            const support::IntegerLiteral &literal, bool negative) noexcept
+        {
+            constexpr std::uint64_t sign_bit = std::uint64_t{1} << 63;
+            const unsigned width = literal.bit_width == 0 ? 64 : literal.bit_width;
+            if (!literal.has_suffix)
+            {
+                return negative ? literal.value <= sign_bit
+                                : literal.value < sign_bit;
+            }
+            if (width >= 64)
+            {
+                if (!literal.is_signed)
+                {
+                    // CIR stores the payload as int64_t.
+                    return negative ? literal.value == 0
+                                    : literal.value < sign_bit;
+                }
+                return negative ? literal.value <= sign_bit
+                                : literal.value < sign_bit;
+            }
+
+            const std::uint64_t maximum =
+                literal.is_signed ? (std::uint64_t{1} << (width - 1)) - 1
+                                  : (std::uint64_t{1} << width) - 1;
+            if (negative)
+            {
+                if (!literal.is_signed)
+                {
+                    return literal.value == 0;
+                }
+                return literal.value <= maximum + 1;
+            }
+            return literal.value <= maximum;
+        }
+
+        /**
+         * @brief Returns true when a type kind participates in numeric
+         *        promotion and arithmetic.
+         *
+         * @param[in] kind Type classification.
+         * @return True for signed, unsigned, and floating types.
+         */
         [[nodiscard]] bool is_numeric_kind(TypeKind kind) noexcept
         {
             return kind == TypeKind::Int || kind == TypeKind::UInt ||
                    kind == TypeKind::Float || kind == TypeKind::Char;
         }
 
+        /**
+         * @brief Returns true when `tag` is a comparison opcode.
+         *
+         * @param[in] tag CIR opcode.
+         * @return True for equality, ordering, and inequality comparisons.
+         */
         [[nodiscard]] bool is_comparison(Inst::Tag tag) noexcept
         {
             switch (tag)
@@ -1061,7 +1156,7 @@ namespace cora::cir
         }
     }
 
-    InstRef Lowerer::lower_literal(AstNode::NIndex node)
+    InstRef Lowerer::lower_literal(AstNode::NIndex node, bool negate)
     {
         const std::string_view text = ast_.tokenText(ast_.mainToken(node));
         support::LiteralError literal_error;
@@ -1076,10 +1171,29 @@ namespace cora::cir
                 throw LoweringError("invalid integer literal during CIR lowering: " +
                                     literal_error.message);
             }
-            int64_t value = static_cast<int64_t>(literal->value);
-            if (literal->negative)
+            const bool negative = literal->negative != negate;
+            if (!integer_literal_fits(*literal, negative))
             {
-                value = -value;
+                throw LoweringError(
+                    "integer literal " + std::string(text) +
+                    " is out of range for type " +
+                    (literal->has_suffix ? literal->suffix : std::string("i64")));
+            }
+            int64_t value = 0;
+            if (negative)
+            {
+                if (literal->value == (std::uint64_t{1} << 63))
+                {
+                    value = std::numeric_limits<int64_t>::min();
+                }
+                else
+                {
+                    value = -static_cast<int64_t>(literal->value);
+                }
+            }
+            else
+            {
+                value = static_cast<int64_t>(literal->value);
             }
             const InstRef ref = builder_.int_lit(value, src_loc(node));
             set_type(ref, literal->has_suffix
@@ -1268,6 +1382,12 @@ namespace cora::cir
             set_type(updated, place_type);
             (void)builder_.store(place, updated, src_loc(node));
             return updated;
+        }
+
+        if (op == TokenTag::T_MINUS &&
+            ast_.tag(operand) == AstNode::Tag::IntLit)
+        {
+            return lower_literal(operand, true);
         }
 
         Inst::Tag cir_op;

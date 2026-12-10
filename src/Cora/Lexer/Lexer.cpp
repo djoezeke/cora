@@ -1,3 +1,13 @@
+/**
+ * @file Lexer.cpp
+ * @brief Implements UTF-8 validation, trivia skipping, and token scanning for
+ *        the Cora lexer.
+ *
+ * The scanning helpers classify ASCII and Unicode code points without
+ * allocating. Error tokens carry a `LexerError` classification in their tag so
+ * the parser and diagnostics can report malformed source precisely.
+ */
+
 #include <Cora/Lexer/Lexer.h>
 #include <cctype>
 #include <cstdint>
@@ -6,13 +16,26 @@ namespace cora::lexer
 {
     namespace
     {
+        /**
+         * @brief Result of decoding one UTF-8 scalar.
+         */
         struct Utf8
         {
-            std::uint32_t code_point = 0;
-            std::size_t length = 1;
-            bool valid = false;
+            std::uint32_t code_point = 0; ///< Decoded Unicode scalar value.
+            std::size_t length = 1;       ///< Encoded byte length.
+            bool valid = false;           ///< True when decoding succeeded.
         };
 
+        /**
+         * @brief Decodes one UTF-8 scalar at `offset`.
+         *
+         * Rejects overlong encodings, surrogate code points, values above
+         * `U+10FFFF`, truncated sequences, and invalid continuation bytes.
+         *
+         * @param[in] source Source bytes.
+         * @param[in] offset Byte offset of the first sequence byte.
+         * @return Decoded scalar; `valid` is false on failure.
+         */
         [[nodiscard]] Utf8 decodeUtf8(std::string_view source,
                                       std::size_t offset) noexcept
         {
@@ -71,6 +94,12 @@ namespace cora::lexer
             return {code_point, length, true};
         }
 
+        /**
+         * @brief Returns true when `code_point` is Unicode whitespace.
+         *
+         * @param[in] code_point Unicode scalar value.
+         * @return True for the supported whitespace set.
+         */
         [[nodiscard]] bool isUnicodeSpace(std::uint32_t code_point) noexcept
         {
             return code_point == 0x0085 || code_point == 0x00A0 ||
@@ -81,17 +110,39 @@ namespace cora::lexer
                    code_point == 0x3000 || code_point == 0xFEFF;
         }
 
+        /**
+         * @brief Returns true when a byte may start an identifier.
+         *
+         * Bytes at or above `0x80` are accepted here and validated during
+         * UTF-8 decoding.
+         *
+         * @param[in] c Candidate byte.
+         * @return True for ASCII letters, `_`, and non-ASCII bytes.
+         */
         [[nodiscard]] bool isIdentifierStart(unsigned char c) noexcept
         {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                    c == '_' || c >= 0x80;
         }
 
+        /**
+         * @brief Returns true when a byte may continue an identifier.
+         *
+         * @param[in] c Candidate byte.
+         * @return True for identifier-start bytes and ASCII digits.
+         */
         [[nodiscard]] bool isIdentifierContinue(unsigned char c) noexcept
         {
             return isIdentifierStart(c) || (c >= '0' && c <= '9');
         }
 
+        /**
+         * @brief Returns true when `c` is a digit in `base`.
+         *
+         * @param[in] c Candidate character.
+         * @param[in] base Numeric base (2, 8, 10, or 16).
+         * @return True when the character is valid for the base.
+         */
         [[nodiscard]] bool isDigit(char c, unsigned base = 10) noexcept
         {
             if (c >= '0' && c <= '9')
@@ -101,11 +152,23 @@ namespace cora::lexer
             return base == 16 && c >= 'A' && c <= 'F';
         }
 
+        /**
+         * @brief Returns true when `c` is a hexadecimal digit.
+         *
+         * @param[in] c Candidate character.
+         * @return True for `0-9`, `a-f`, and `A-F`.
+         */
         [[nodiscard]] bool isHexDigit(char c) noexcept
         {
             return isDigit(c, 16);
         }
 
+        /**
+         * @brief Maps an identifier spelling to its keyword tag.
+         *
+         * @param[in] text Identifier text.
+         * @return Keyword tag, or `T_IDENT` when the spelling is not reserved.
+         */
         [[nodiscard]] Token::Tag keyword(std::string_view text) noexcept
         {
 #define CORA_KEYWORD(word, tag) \

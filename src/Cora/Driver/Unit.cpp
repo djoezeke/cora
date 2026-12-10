@@ -1,3 +1,14 @@
+/**
+ * @file Unit.cpp
+ * @brief Implements file registration, phase transitions, import resolution,
+ *        invalidation, and dependency ordering for the legacy unit model.
+ *
+ * Import spellings are expanded to relative paths and searched relative to
+ * the importer first. Parse and lower phases copy the file's AST/CIR under
+ * `FileState::mutex`, release the lock for the expensive work, then publish
+ * results and diagnostics under the lock again.
+ */
+
 #include <Cora/Driver/Unit.h>
 
 #include <Cora/CIR/Lowering.h>
@@ -38,6 +49,13 @@ namespace cora::driver
 
     namespace
     {
+        /**
+         * @brief Returns true when `text` ends with `suffix`.
+         *
+         * @param[in] text Text to inspect.
+         * @param[in] suffix Suffix to match.
+         * @return True on a suffix match.
+         */
         [[nodiscard]] bool has_suffix(std::string_view text,
                                       std::string_view suffix) noexcept
         {
@@ -45,8 +63,15 @@ namespace cora::driver
                    text.substr(text.size() - suffix.size()) == suffix;
         }
 
-        /// Translate an import module name into a candidate relative path.
-        /// `std::io` becomes `std/io.cora`; explicit extensions are preserved.
+        /**
+         * @brief Translates an import module name into a relative path.
+         *
+         * `std::io` becomes `std/io.cora`; an existing `.cora` suffix is
+         * preserved.
+         *
+         * @param[in] module Module spelling.
+         * @return Relative path with forward slashes.
+         */
         [[nodiscard]] std::string module_to_path(std::string_view module)
         {
             std::string path;
@@ -71,12 +96,25 @@ namespace cora::driver
             return path;
         }
 
+        /**
+         * @brief Returns the parent directory of a path with generic separators.
+         *
+         * @param[in] path Filesystem path.
+         * @return Parent directory, or an empty string for a bare file name.
+         */
         [[nodiscard]] std::string directory_of(std::string_view path)
         {
             const std::filesystem::path fs_path(path);
             return fs_path.parent_path().generic_string();
         }
 
+        /**
+         * @brief Joins a directory and a relative path.
+         *
+         * @param[in] directory Base directory; empty returns `relative`.
+         * @param[in] relative Path to append.
+         * @return Joined path with generic separators.
+         */
         [[nodiscard]] std::string join_path(std::string_view directory,
                                             std::string_view relative)
         {
@@ -89,6 +127,12 @@ namespace cora::driver
             return result.generic_string();
         }
 
+        /**
+         * @brief Formats every AST parse error as line-oriented text.
+         *
+         * @param[in] ast Tree whose `errors` are rendered.
+         * @return One `"message at byte N"` line per error, or an empty string.
+         */
         [[nodiscard]] std::string describe_parse_errors(const ast::AST &ast)
         {
             std::ostringstream message;

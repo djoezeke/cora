@@ -1,3 +1,13 @@
+/**
+ * @file InternPool.cpp
+ * @brief Implements canonical interning, type parsing/description, comptime
+ *        value construction, and the file dependency graph.
+ *
+ * Every public operation locks the pool; helpers assume the lock is already
+ * held. Container growth is safe because entries live in deques, so IDs are
+ * stable even when new interned values are appended.
+ */
+
 #include <Cora/Support/InternPool.h>
 
 #include <algorithm>
@@ -13,6 +23,13 @@ namespace cora::support
 {
     namespace
     {
+        /**
+         * @brief Mixes `value` into `seed` using a 64-bit golden-ratio step.
+         *
+         * @param[in] seed Accumulator.
+         * @param[in] value Value to mix in.
+         * @return Combined hash.
+         */
         [[nodiscard]] std::size_t hash_combine(std::size_t seed,
                                                std::size_t value) noexcept
         {
@@ -20,6 +37,12 @@ namespace cora::support
                            (seed >> 2));
         }
 
+        /**
+         * @brief Removes leading and trailing ASCII whitespace.
+         *
+         * @param[in] text Text to trim.
+         * @return Trimmed view into the same buffer.
+         */
         [[nodiscard]] std::string_view trim(std::string_view text) noexcept
         {
             while (!text.empty() &&
@@ -35,6 +58,13 @@ namespace cora::support
             return text;
         }
 
+        /**
+         * @brief Returns true when `text` begins with `prefix`.
+         *
+         * @param[in] text Text to inspect.
+         * @param[in] prefix Prefix to match.
+         * @return True on a prefix match.
+         */
         [[nodiscard]] bool starts_with(std::string_view text,
                                        std::string_view prefix) noexcept
         {
@@ -42,6 +72,13 @@ namespace cora::support
                    text.substr(0, prefix.size()) == prefix;
         }
 
+        /**
+         * @brief Parses a non-negative decimal integer with overflow checking.
+         *
+         * @param[in] text Digits only.
+         * @param[out] value Parsed value on success.
+         * @return True when `text` is non-empty, all digits, and fits in 64 bits.
+         */
         [[nodiscard]] bool parse_unsigned(std::string_view text,
                                           std::uint64_t &value) noexcept
         {
@@ -69,6 +106,12 @@ namespace cora::support
             return true;
         }
 
+        /**
+         * @brief Returns the lowercase spelling of a type tag.
+         *
+         * @param[in] tag Type tag.
+         * @return Static name such as `"pointer"` or `"unknown"`.
+         */
         [[nodiscard]] const char *tag_name(TypeTag tag) noexcept
         {
             switch (tag)

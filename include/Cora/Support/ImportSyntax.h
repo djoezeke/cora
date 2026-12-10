@@ -1,3 +1,13 @@
+/**
+ * @file ImportSyntax.h
+ * @brief Defines parsing of Cora import specifiers into module paths and
+ *        optional selected symbols.
+ *
+ * The parser is header-only, allocation-light, and purely syntactic. It accepts
+ * `"module"` and `"module::{a, b}"` and rejects empty modules, empty selection
+ * slots, and stray braces. Duplicate selected names are preserved in source
+ * order. The parser never touches the filesystem.
+ */
 #ifndef CORA_SUPPORT_IMPORTSYNTAX_H
 #define CORA_SUPPORT_IMPORTSYNTAX_H
 
@@ -5,19 +15,29 @@
 #include <string_view>
 #include <vector>
 
+/** @brief Canonical interning and source-oriented support utilities. */
 namespace cora::support
 {
 
+    /**
+     * @brief Result of parsing one import target.
+     */
     struct ImportSpec
     {
-        bool valid = false;
-        std::string module;
-        std::vector<std::string> symbols;
+        bool valid = false; ///< True when the specifier parsed successfully.
+        std::string module; ///< Module path without surrounding quotes.
+        std::vector<std::string> symbols; ///< Selected symbols; empty means whole module.
     };
 
     // Parse an import target such as `"calc"` or
     // `"std::io::{cout, cin}"` into a module path and optional selected
     // symbols. The returned module never includes the surrounding quotes.
+    /**
+     * @brief Parses an import target such as `"calc"` or `"std::io::{a, b}"`.
+     *
+     * @param[in] text Import target including surrounding quotes.
+     * @return Parsed specifier; `valid` is false on malformed input.
+     */
     [[nodiscard]] inline ImportSpec parse_import_spec(std::string_view text)
     {
         ImportSpec spec;
@@ -112,11 +132,20 @@ namespace cora::support
         return spec;
     }
 
+    /**
+     * @brief Minimal validity result for callers that only need a yes/no.
+     */
     struct ImportSyntaxResult
     {
-        bool valid = false;
+        bool valid = false; ///< True when the specifier parsed successfully.
     };
 
+    /**
+     * @brief Checks whether `text` is a syntactically valid import target.
+     *
+     * @param[in] text Import target including surrounding quotes.
+     * @return Validity result.
+     */
     [[nodiscard]] inline ImportSyntaxResult
     parse_import_syntax(std::string_view text) noexcept
     {
