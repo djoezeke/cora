@@ -53,6 +53,7 @@ target_link_libraries(CoraParser PUBLIC
     Cora::AST Cora::Core Cora::Lexer Cora::Support
 )
 target_link_libraries(CoraCIR PUBLIC Cora::Support)
+target_link_libraries(CoraCIR PRIVATE Cora::Parser)
 target_link_libraries(CoraAIR PUBLIC Cora::CIR Cora::Support)
 target_link_libraries(CoraSafety PUBLIC Cora::Support)
 target_link_libraries(CoraSema PUBLIC

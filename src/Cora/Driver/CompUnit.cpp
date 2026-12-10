@@ -17,7 +17,6 @@
 #include <Cora/Core/DiagnosticEngine.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Parser/Parser.h>
-#include <Cora/Support/ImportSyntax.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -592,8 +591,8 @@ namespace cora
                 request.span = state->tree.tokenSpan(token);
                 if (text.front() == '"')
                 {
-                    const support::ImportSpec spec =
-                        support::parse_import_spec(text);
+                    const parser::ImportSpec spec =
+                        parser::parseImportSpec(text);
                     if (!spec.valid)
                     {
                         continue;

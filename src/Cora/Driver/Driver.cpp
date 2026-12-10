@@ -3,10 +3,10 @@
  * @brief Implements option parsing, the JSON/text error printer, the
  *        single-file pipeline, and the scheduled multi-file parallel run.
  *
- * The parallel path uses the legacy `Unit` state machine: parse jobs discover
- * imports and submit more parse jobs, then lowering jobs are created in
- * dependency order and wait on their imports. Output ordering is fixed by the
- * root list so parallel execution does not reorder diagnostics or CIR.
+ * The parallel path delegates to `Compilation`, which resolves the import
+ * closure and schedules parse/lower phases through `CompUnit`. Output ordering
+ * is fixed by the root list so parallel execution does not reorder diagnostics
+ * or CIR.
  */
 
 #include <Cora/AST/AST.h>
@@ -14,24 +14,19 @@
 #include <Cora/CIR/Printer.h>
 #include <Cora/CIR/Verifier.h>
 #include <Cora/Driver/Driver.h>
-#include <Cora/Driver/JobScheduler.h>
-#include <Cora/Driver/Unit.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Parser/Parser.h>
-#include <Cora/Support/InternPool.h>
-#include <Cora/Support/SourceManager.h>
+#include <Cora/Support/CompUnit.h>
+#include <Cora/Support/Compilation.h>
 
 #include <cstdint>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <mutex>
 #include <ostream>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -213,17 +208,6 @@ namespace cora::driver
         }
 
         /**
-         * @brief Returns the display path of a unit file.
-         *
-         * @param[in] state File state.
-         * @return Copy of the stored path.
-         */
-        [[nodiscard]] std::string path_of(const FileState &state)
-        {
-            return state.path;
-        }
-
-        /**
          * @brief Parses and lowers one file without scheduling.
          *
          * @param[in] path Source path.
@@ -267,10 +251,11 @@ namespace cora::driver
         }
 
         /**
-         * @brief Runs the two-phase parse/lower schedule over all inputs.
+         * @brief Runs the front-end through `Compilation` over all inputs.
          *
-         * Parse jobs are deduplicated by file ID; lowering jobs are ordered by
-         * the unit's topological order and depend on their imports' jobs.
+         * `Compilation` resolves the import closure, orders files
+         * dependency-first, and schedules parse/lower phases. Output ordering
+         * is fixed by the root list.
          *
          * @param[in] options Parsed CLI configuration.
          * @param[in,out] out Normal-output stream.
@@ -280,16 +265,19 @@ namespace cora::driver
         int run_parallel(const DriverOptions &options, std::ostream &out,
                          std::ostream &err)
         {
-            auto sources = std::make_shared<core::SourceManager>();
-            auto pool = std::make_shared<support::InternPool>();
-            Unit unit(sources, pool);
+            Compilation::Options compile_options;
+            compile_options.jobs = options.jobs;
+            compile_options.parallel = options.jobs != 1;
+            compile_options.color = options.color != ColorMode::Never;
+            compile_options.warnings_as_errors = options.warnings_as_errors;
+            Compilation compilation(compile_options);
 
             std::vector<core::FileID> roots;
             roots.reserve(options.inputs.size());
             bool load_failed = false;
             for (const std::string &path : options.inputs)
             {
-                const core::FileID id = unit.add_file(path, true);
+                const core::FileID id = compilation.add_input(path);
                 if (id == core::INVALID_FILE_ID)
                 {
                     emit_error(err, options, path, "cannot open source file");
@@ -303,119 +291,36 @@ namespace cora::driver
                 return 1;
             }
 
-            JobScheduler scheduler(options.jobs);
-
-            // Phase 1: lex/parse every reachable file. Parse jobs discover
-            // imports and dynamically enqueue parse jobs for them.
-            std::mutex scheduled_mutex;
-            std::unordered_set<core::FileID> scheduled;
-            std::function<void(core::FileID)> schedule_parse;
-            schedule_parse = [&](core::FileID id)
+            std::string compile_error;
+            if (!compilation.compile(compile_error))
             {
+                bool reported = false;
+                for (const core::FileID id : compilation.unit().files())
                 {
-                    std::lock_guard<std::mutex> lock(scheduled_mutex);
-                    if (!scheduled.insert(id).second)
+                    const CompUnit::File *state = compilation.unit().get(id);
+                    if (state == nullptr)
                     {
-                        return;
+                        continue;
                     }
-                }
-                (void)scheduler.submit(
-                    "parse:" + std::to_string(id),
-                    [&unit, &schedule_parse, id]
+                    std::string message;
                     {
-                        std::string parse_error;
-                        if (!unit.parse_file(id, parse_error))
+                        std::lock_guard<std::mutex> lock(state->mutex);
+                        if (state->status == CompUnitStatus::Failed)
                         {
-                            return;
-                        }
-                        std::string import_error;
-                        const std::vector<core::FileID> imports =
-                            unit.resolve_imports(id, import_error);
-                        for (const core::FileID dependency : imports)
-                        {
-                            schedule_parse(dependency);
-                        }
-                    });
-            };
-            for (const core::FileID id : roots)
-            {
-                schedule_parse(id);
-            }
-            scheduler.wait();
-
-            std::vector<core::FileID> cycle;
-            if (unit.has_cycle(&cycle))
-            {
-                std::ostringstream message;
-                message << "import cycle detected:";
-                for (std::size_t index = 0; index < cycle.size(); ++index)
-                {
-                    const FileState *state = unit.get(cycle[index]);
-                    message << (index == 0 ? " " : " -> ")
-                            << (state == nullptr ? std::string("<unknown>")
-                                                 : path_of(*state));
-                }
-                emit_error(err, options, {}, message.str());
-                return 1;
-            }
-
-            // Phase 2: lower and verify in dependency order. Each unit's
-            // lowering job waits for the lowering jobs of its imports.
-            const std::vector<core::FileID> order =
-                unit.topological_order(roots);
-            std::unordered_map<core::FileID, JobHandle> lower_jobs;
-            for (const core::FileID id : order)
-            {
-                std::vector<JobHandle> dependencies;
-                const FileState *state = unit.get(id);
-                if (state != nullptr)
-                {
-                    for (const core::FileID dependency : state->imports)
-                    {
-                        const auto found = lower_jobs.find(dependency);
-                        if (found != lower_jobs.end())
-                        {
-                            dependencies.push_back(found->second);
+                            message = state->error;
                         }
                     }
-                }
-                const JobHandle handle = scheduler.submit(
-                    "lower:" + std::to_string(id),
-                    [&unit, id]
+                    if (message.empty())
                     {
-                        std::string error;
-                        (void)unit.lower_file(id, error);
-                    },
-                    std::move(dependencies));
-                lower_jobs.emplace(id, handle);
-            }
-            scheduler.wait();
-
-            bool failed = false;
-            for (const core::FileID id : unit.files())
-            {
-                FileState *state = unit.get(id);
-                if (state == nullptr)
-                {
-                    continue;
-                }
-                std::string message;
-                {
-                    std::lock_guard<std::mutex> lock(state->mutex);
-                    if (state->status == UnitStatus::Failed)
-                    {
-                        message = state->error;
+                        continue;
                     }
+                    reported = true;
+                    emit_error(err, options, state->path, message);
                 }
-                if (message.empty())
+                if (!reported && !compile_error.empty())
                 {
-                    continue;
+                    emit_error(err, options, {}, compile_error);
                 }
-                failed = true;
-                emit_error(err, options, path_of(*state), message);
-            }
-            if (failed)
-            {
                 return 1;
             }
 
@@ -424,10 +329,11 @@ namespace cora::driver
             {
                 for (const core::FileID id : roots)
                 {
-                    const FileState *state = unit.get(id);
-                    if (state != nullptr && state->status == UnitStatus::Verified)
+                    const CompUnit::File *state = compilation.unit().get(id);
+                    if (state != nullptr &&
+                        state->status == CompUnitStatus::Verified)
                     {
-                        output << path_of(*state) << ": ok\n";
+                        output << state->path << ": ok\n";
                     }
                 }
             }
@@ -435,12 +341,12 @@ namespace cora::driver
             {
                 for (const core::FileID id : roots)
                 {
-                    const FileState *state = unit.get(id);
+                    const CompUnit::File *state = compilation.unit().get(id);
                     if (state == nullptr || !state->has_cir())
                     {
                         continue;
                     }
-                    output << "; Lowered " << path_of(*state) << " to "
+                    output << "; Lowered " << state->path << " to "
                            << state->cir.size() << " CIR instructions.\n";
                     cir::Printer::print(state->cir, output);
                 }

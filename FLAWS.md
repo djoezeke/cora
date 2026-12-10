@@ -40,7 +40,8 @@ CFG metadata, expanded lowering coverage, and the
   per-file `Unloaded -> Loaded -> Parsed -> Lowered -> Verified` state machine,
   resolves imports, builds a dependency-first order, detects cycles, and
   invalidates transitive importers. `Compilation` owns the shared services,
-  registers roots, and runs serial or `JobScheduler`-parallel phases.
+  registers roots, and runs serial or `JobScheduler`-parallel phases. The
+  `cora` executable drives its multi-file pipeline through `Compilation`.
 - **Serialization.** The CIR disk format writes the instruction stream, payload
   words, strings, lazy source records, and the typed-value/CFG/type tables.
   `Writer` verifies the CIR before writing.
@@ -92,9 +93,6 @@ CFG metadata, expanded lowering coverage, and the
   `CompilationOptions` cache roots are plumbed through, but no parse or CIR
   artifacts are written or reused. Incremental state is in-memory only, so a
   fresh process reparses everything.
-- **The CLI still uses the legacy pipeline.** `Driver::run` constructs
-  `driver::Unit`; the newer `Compilation` API is not yet wired into the `cora`
-  executable, so CLI incremental/parallel behavior is the older schedule.
 
 ## Recommended next steps
 
@@ -108,7 +106,7 @@ CFG metadata, expanded lowering coverage, and the
    cross-version, cross-architecture, and malformed-image fuzz coverage.
 5. Generalize CIR source identity to a multi-file table and preserve full spans
    plus include/macro provenance.
-6. Wire `Compilation` into the CLI so `--jobs` and incremental rebuilds use the
-   new unit model, then keep the legacy `Unit` only as a compatibility shim.
+6. Expose module roots, import search paths, and cache locations through CLI
+   options so the `Module` model is user-configurable.
 7. Extend lowering to type aliases, imported declarations, and any remaining
    grammar forms, with one source-to-CIR test per construct.

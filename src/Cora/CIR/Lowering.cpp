@@ -13,7 +13,7 @@
 #include <Cora/CIR/Lowering.h>
 
 #include <Cora/Support/InternPool.h>
-#include <Cora/Support/LiteralParser.h>
+#include <Cora/Parser/Parser.h>
 
 #include <array>
 #include <cstdint>
@@ -153,7 +153,7 @@ namespace cora::cir
          * @return True when the magnitude is representable in the target.
          */
         [[nodiscard]] bool integer_literal_fits(
-            const support::IntegerLiteral &literal, bool negative) noexcept
+            const parser::IntegerLiteral &literal, bool negative) noexcept
         {
             constexpr std::uint64_t sign_bit = std::uint64_t{1} << 63;
             const unsigned width = literal.bit_width == 0 ? 64 : literal.bit_width;
@@ -1159,13 +1159,13 @@ namespace cora::cir
     InstRef Lowerer::lower_literal(AstNode::NIndex node, bool negate)
     {
         const std::string_view text = ast_.tokenText(ast_.mainToken(node));
-        support::LiteralError literal_error;
+        parser::LiteralError literal_error;
         switch (ast_.tag(node))
         {
         case AstNode::Tag::IntLit:
         {
-            const auto literal = support::parse_integer_literal(text,
-                                                                &literal_error);
+            const auto literal = parser::parseIntegerLiteral(text,
+                                                             &literal_error);
             if (!literal)
             {
                 throw LoweringError("invalid integer literal during CIR lowering: " +
@@ -1204,7 +1204,7 @@ namespace cora::cir
         case AstNode::Tag::FloatLit:
         {
             const auto literal =
-                support::parse_float_literal(text, &literal_error);
+                parser::parseFloatLiteral(text, &literal_error);
             if (!literal)
             {
                 throw LoweringError(
@@ -1221,7 +1221,7 @@ namespace cora::cir
         case AstNode::Tag::StringLit:
         {
             const auto value =
-                support::decode_string_literal(text, &literal_error);
+                parser::decodeStringLiteral(text, &literal_error);
             if (!value)
             {
                 throw LoweringError(
@@ -1236,7 +1236,7 @@ namespace cora::cir
         case AstNode::Tag::CharLit:
         {
             const auto value =
-                support::decode_char_literal(text, &literal_error);
+                parser::decodeCharLiteral(text, &literal_error);
             if (!value)
             {
                 throw LoweringError(
@@ -2033,7 +2033,7 @@ namespace cora::cir
             {
                 const std::string_view text =
                     ast_.tokenText(ast_.mainToken(data.rhs));
-                const auto literal = support::parse_integer_literal(text);
+                const auto literal = parser::parseIntegerLiteral(text);
                 if (literal)
                 {
                     length = literal->value;

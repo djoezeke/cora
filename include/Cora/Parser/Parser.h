@@ -1,10 +1,13 @@
 /**
  * @file Parser.h
- * @brief Declares the recursive-descent Cora parser and diagnostic bridge.
+ * @brief Declares the recursive-descent Cora parser, import-target parsing,
+ *        literal decoding, and the diagnostic bridge.
  *
  * The parser consumes a token pool produced by the lexer and appends compact
  * nodes, extra-data words, and diagnostics to an existing `ast::AST`. It
- * performs syntax analysis only; names and types are not resolved.
+ * performs syntax analysis only; names and types are not resolved. Import
+ * specifiers and literal spellings are decoded here so later phases consume
+ * structured values instead of re-parsing token text.
  */
 #ifndef CORA_PARSE_PARSER_H
 #define CORA_PARSE_PARSER_H
@@ -13,6 +16,8 @@
 #include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Parser/Config.h>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +34,128 @@ namespace cora::parser
     using namespace cora::diag; ///< Diagnostic IDs and severities.
     using Token = cora::Token;  ///< Lexical token type.
     using Tag = Token::Tag;     ///< Token tag type.
+
+    // -----------------------------------------------------------------------
+    // Import targets
+    // -----------------------------------------------------------------------
+    /**
+     * @brief Result of parsing one import target.
+     *
+     * The importer receives `module` without surrounding quotes and, when the
+     * source selected individual declarations, the names in `symbols` in source
+     * order. Duplicate selected names are preserved.
+     */
+    struct ImportSpec
+    {
+        bool valid = false;               ///< True when the specifier parsed successfully.
+        std::string module;               ///< Module path without surrounding quotes.
+        std::vector<std::string> symbols; ///< Selected symbols; empty means whole module.
+    };
+
+    /**
+     * @brief Parses an import target such as `"calc"` or `"std::io::{a, b}"`.
+     *
+     * The target must include its surrounding quotes. Empty modules, empty
+     * selection slots, stray braces, and a trailing comma are rejected.
+     *
+     * @param[in] text Import target including surrounding quotes.
+     * @return Parsed specifier; `valid` is false on malformed input.
+     */
+    [[nodiscard]] ImportSpec parseImportSpec(std::string_view text);
+
+    /**
+     * @brief Checks whether `text` is a syntactically valid import target.
+     *
+     * @param[in] text Import target including surrounding quotes.
+     * @return True when `parseImportSpec` would report a valid specifier.
+     */
+    [[nodiscard]] bool isValidImportSyntax(std::string_view text);
+
+    // -----------------------------------------------------------------------
+    // Literal decoding
+    // -----------------------------------------------------------------------
+    /**
+     * @brief Failure details from a literal parser.
+     */
+    struct LiteralError
+    {
+        std::string message;    ///< Human-readable failure reason.
+        std::size_t offset = 0; ///< Byte offset in the input where decoding failed.
+    };
+
+    /**
+     * @brief Decoded integer literal and its target type information.
+     */
+    struct IntegerLiteral
+    {
+        std::uint64_t value = 0; ///< Magnitude; sign is stored separately.
+        bool negative = false;   ///< True when the literal was negated.
+        unsigned base = 10;      ///< Numeric base (2, 8, 10, or 16).
+        unsigned bit_width = 64; ///< Target width selected by suffix or default.
+        bool is_signed = true;   ///< True for signed target types.
+        bool has_suffix = false; ///< True when a type suffix was present.
+        std::string suffix;      ///< Suffix text such as `u8` or `i32`.
+    };
+
+    /**
+     * @brief Decoded floating-point literal and its target type information.
+     */
+    struct FloatLiteral
+    {
+        double value = 0.0;      ///< Decoded value.
+        unsigned bit_width = 64; ///< Target width selected by suffix or default.
+        bool has_suffix = false; ///< True when a type suffix was present.
+        std::string suffix;      ///< Suffix text such as `f32`.
+    };
+
+    /**
+     * @brief Parses an integer literal.
+     *
+     * Supports base prefixes, digit separators, and target-width suffixes.
+     * Overflow and malformed digits are reported through `error`.
+     *
+     * @param[in] text Literal text, optionally signed and suffixed.
+     * @param[out] error Optional failure details.
+     * @return Decoded literal, or `std::nullopt` on malformed input/overflow.
+     */
+    [[nodiscard]] std::optional<IntegerLiteral>
+    parseIntegerLiteral(std::string_view text, LiteralError *error = nullptr);
+
+    /**
+     * @brief Parses a floating-point literal.
+     *
+     * Supports decimal and hexadecimal spellings plus `f32`/`f64` suffixes.
+     *
+     * @param[in] text Literal text, optionally signed and suffixed.
+     * @param[out] error Optional failure details.
+     * @return Decoded literal, or `std::nullopt` on malformed input.
+     */
+    [[nodiscard]] std::optional<FloatLiteral>
+    parseFloatLiteral(std::string_view text, LiteralError *error = nullptr);
+
+    /**
+     * @brief Decodes a quoted string literal into UTF-8 bytes.
+     *
+     * Escape processing covers C escapes, octal, hexadecimal, and Unicode
+     * scalar values.
+     *
+     * @param[in] text Literal text including surrounding quotes.
+     * @param[out] error Optional failure details.
+     * @return Decoded bytes, or `std::nullopt` on a malformed escape or quote.
+     */
+    [[nodiscard]] std::optional<std::string>
+    decodeStringLiteral(std::string_view text, LiteralError *error = nullptr);
+
+    /**
+     * @brief Decodes a quoted character literal.
+     *
+     * @param[in] text Literal text including surrounding quotes.
+     * @param[out] error Optional failure details.
+     * @return Unicode scalar value, or `std::nullopt` when not exactly one
+     *         scalar.
+     */
+    [[nodiscard]] std::optional<char32_t>
+    decodeCharLiteral(std::string_view text, LiteralError *error = nullptr);
 
     /**
      * @brief Recursive-descent parser for one token stream.

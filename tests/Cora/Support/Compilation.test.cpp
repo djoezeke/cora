@@ -87,6 +87,35 @@ TEST_CASE("Compilation resolves imports and orders dependencies",
     REQUIRE(edges.front().to == dependency);
 }
 
+TEST_CASE("CompUnit exposes staged parse, import, and compile phases",
+          "[support][compunit][imports]")
+{
+    Compilation compilation;
+    const auto dependency = compilation.unit().add_virtual_file(
+        "phases/b.cora", "fn b() -> i32 { return 2; }\n");
+    const auto root = compilation.add_virtual_input(
+        "phases/a.cora",
+        "import \"b.cora\";\nfn a() -> i32 { return b(); }\n");
+
+    std::string error;
+    REQUIRE(compilation.unit().parse_file(root, error));
+    REQUIRE(error.empty());
+    REQUIRE(compilation.unit().get(root)->status == CompUnitStatus::Parsed);
+
+    const std::vector<cora::core::FileID> imports =
+        compilation.unit().resolve_imports(root, error);
+    REQUIRE(error.empty());
+    REQUIRE(imports == std::vector<cora::core::FileID>{dependency});
+    REQUIRE(compilation.unit().get(root)->imports == imports);
+
+    REQUIRE(compilation.unit().compile_file(root, error));
+    REQUIRE(error.empty());
+    REQUIRE(compilation.unit().get(root)->status == CompUnitStatus::Verified);
+    REQUIRE(compilation.unit().get(dependency)->status ==
+            CompUnitStatus::Verified);
+    REQUIRE_FALSE(compilation.unit().get(root)->cir.empty());
+}
+
 TEST_CASE("Compilation retains selected import symbols",
           "[support][compilation][imports]")
 {
