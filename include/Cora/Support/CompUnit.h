@@ -244,6 +244,16 @@ namespace cora
             return sources_;
         }
 
+        /**
+         * @brief Returns the most recent source loading/validation failure.
+         *
+         * The value is copied under the unit mutex. Failed `add_file`,
+         * `add_virtual_file`, `update_file`, and `reload_file` calls store
+         * their precise encoding error here and also report an error
+         * diagnostic through the shared diagnostic engine.
+         */
+        [[nodiscard]] core::SourceLoadError last_load_error() const;
+
         /// @brief Returns the shared intern pool.
         [[nodiscard]] const std::shared_ptr<support::InternPool> &pool() const noexcept
         {

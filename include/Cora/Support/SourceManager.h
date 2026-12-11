@@ -3,6 +3,8 @@
  * @brief Defines the session-wide source store: stable file IDs, normalized
  *        paths, lazily built line tables, and thread-safe file mutation.
  *
+ * Every file is validated as strict UTF-8 and stored in an owning,
+ * NUL-terminated `SourceBuffer` before it becomes visible to the front end.
  * `SourceFile` objects are owned by `SourceManager` and address-stable even as
  * more files are added, so callers can borrow a buffer for the lifetime of the
  * manager. All mutating operations take the manager mutex; read-only lookups
@@ -11,6 +13,7 @@
 #ifndef CORA_SUPPORT_SOURCEMANAGER_H
 #define CORA_SUPPORT_SOURCEMANAGER_H
 
+#include <Cora/Support/SourceBuffer.h>
 #include <Cora/Support/SourceLocation.h>
 
 #include <cstdint>
@@ -36,10 +39,11 @@ namespace cora::core
     /**
      * @brief One registered source buffer and its lazily built line index.
      *
-     * The content string may be replaced with `update`, which bumps the
-     * revision and rebuilds the line table on the next line/column query. A
-     * `SourceFile` is never copied by the manager; pointers stay valid until
-     * removal or manager destruction.
+     * The content is already strict UTF-8 with a stripped UTF-8 BOM. The
+     * buffer may be replaced with `update`, which bumps the revision and
+     * rebuilds the line table on the next line/column query. A `SourceFile` is
+     * never copied by the manager; pointers stay valid until removal or
+     * manager destruction.
      */
     class SourceFile
     {
@@ -49,10 +53,10 @@ namespace cora::core
          *
          * @param[in] id Stable file identity.
          * @param[in] path Normalized display path.
-         * @param[in] content Source text.
+         * @param[in] content Validated, NUL-terminated source buffer.
          * @param[in] virtual_file True for synthesized rather than on-disk files.
          */
-        SourceFile(FileID id, std::string path, std::string content,
+        SourceFile(FileID id, std::string path, SourceBuffer content,
                    bool virtual_file = false);
 
         /// @brief Returns the stable file identity.
@@ -67,18 +71,33 @@ namespace cora::core
         /// @brief Returns the source text.
         [[nodiscard]] const std::string &content() const noexcept
         {
-            return content_;
+            return content_.text();
         }
         /// @brief Returns the source text as a view.
         [[nodiscard]] std::string_view content_view() const noexcept
         {
+            return content_.view();
+        }
+        /// @brief Returns the owning validated source buffer.
+        [[nodiscard]] const SourceBuffer &buffer() const noexcept
+        {
             return content_;
+        }
+        /// @brief Returns the first content byte; `data()[size()] == '\0'`.
+        [[nodiscard]] const char *data() const noexcept
+        {
+            return content_.data();
+        }
+        /// @brief Returns the number of stripped UTF-8 BOM bytes.
+        [[nodiscard]] std::uint32_t bom_size() const noexcept
+        {
+            return content_.bom_size();
         }
         // Compatibility with the original SourceManager API.
         /// @brief Returns the source text (legacy accessor name).
         [[nodiscard]] const std::string &GetContent() const noexcept
         {
-            return content_;
+            return content_.text();
         }
         /// @brief Returns true for synthesized files.
         [[nodiscard]] bool is_virtual() const noexcept { return virtual_; }
@@ -135,10 +154,10 @@ namespace cora::core
         /**
          * @brief Replaces the source text and invalidates the line table.
          *
-         * @param[in] content New source text.
+         * @param[in] content Validated, NUL-terminated source buffer.
          * @post `revision()` is incremented.
          */
-        void update(std::string content);
+        void update(SourceBuffer content);
 
     private:
         /// @brief Recomputes `line_starts_` from the current content.
@@ -146,7 +165,7 @@ namespace cora::core
 
         FileID id_ = INVALID_FILE_ID; ///< Stable file identity.
         std::string path_; ///< Normalized display path.
-        std::string content_; ///< Source bytes.
+        SourceBuffer content_; ///< Validated source bytes.
         bool virtual_ = false; ///< True for synthesized files.
         std::uint64_t revision_ = 1; ///< Content revision, bumped by `update`.
         std::vector<std::uint32_t> line_starts_; ///< Lazy line-start offsets.
@@ -171,21 +190,47 @@ namespace cora::core
     class SourceManager
     {
     public:
-        /// @brief Creates an empty manager.
-        SourceManager() = default;
+        /**
+         * @brief Creates an empty manager.
+         *
+         * @param[in] options Loader policy used for every subsequent file.
+         */
+        explicit SourceManager(SourceBufferOptions options = {});
         SourceManager(const SourceManager &) = delete; ///< Owns files; not copyable.
         SourceManager &operator=(const SourceManager &) = delete; ///< Owns files; not copyable.
+
+        /// @brief Returns the loader policy applied to new content.
+        [[nodiscard]] SourceBufferOptions buffer_options() const;
+        /**
+         * @brief Replaces the loader policy for future loads and updates.
+         *
+         * The policy does not retroactively validate already registered files.
+         *
+         * @param[in] options New loader policy.
+         */
+        void set_buffer_options(SourceBufferOptions options);
+
+        /**
+         * @brief Returns the most recent load/validation failure.
+         *
+         * Successful mutations clear the error. The value is copied under the
+         * manager mutex, so it is safe to call from worker threads.
+         */
+        [[nodiscard]] SourceLoadError last_error() const;
 
         /**
          * @brief Registers an in-memory source buffer.
          *
-         * Existing paths return the current file unless `replace` is true, in
-         * which case their content is replaced and the revision advanced.
+         * The content is validated as strict UTF-8 and adopted only on
+         * success. Existing paths return the current file unless `replace` is
+         * true. Replacing a file validates the new content before touching the
+         * old buffer, so a failed update leaves the previous text intact.
          *
          * @param[in] path Display path; normalized before lookup.
          * @param[in] content Source text.
          * @param[in] replace True to replace the content of an existing file.
-         * @return Existing or newly assigned file ID.
+         * @return Existing or newly assigned file ID, or `INVALID_FILE_ID`
+         *         when validation fails.
          */
         FileID add_virtual_file(std::string path, std::string content,
                                 bool replace = false);
@@ -193,9 +238,14 @@ namespace cora::core
         /**
          * @brief Loads and registers a file from disk.
          *
+         * The file is read into a NUL-terminated buffer and validated as
+         * strict UTF-8 before registration. UTF-8 BOMs are stripped; UTF-16
+         * and UTF-32 BOMs are rejected.
+         *
          * @param[in] path Filesystem path.
          * @param[in] replace True to replace the content of an existing file.
-         * @return File ID, or `INVALID_FILE_ID` when reading fails.
+         * @return File ID, or `INVALID_FILE_ID` when reading or validation
+         *         fails. `last_error()` describes the failure.
          */
         FileID add_file(std::string path, bool replace = false);
 
@@ -231,6 +281,13 @@ namespace cora::core
          */
         [[nodiscard]] const std::string *get_source(FileID id) const;
         /**
+         * @brief Returns the validated buffer for `id`.
+         *
+         * @param[in] id File ID.
+         * @return Borrowed buffer, or null when `id` is unknown.
+         */
+        [[nodiscard]] const SourceBuffer *get_buffer(FileID id) const;
+        /**
          * @brief Returns the source text for `id` as a view.
          *
          * @param[in] id File ID.
@@ -264,9 +321,13 @@ namespace cora::core
         /**
          * @brief Replaces a file's content.
          *
+         * The new content is validated before the old buffer is replaced. On
+         * failure the file keeps its previous text and last_error() reports
+         * the precise encoding offset.
+         *
          * @param[in] id File to update.
          * @param[in] content New source text.
-         * @return True when the file existed and was updated.
+         * @return True when the file existed and the content was valid.
          */
         bool update_file(FileID id, std::string content);
         /**
@@ -306,10 +367,23 @@ namespace cora::core
          * @return Borrowed file, or null when unknown.
          */
         [[nodiscard]] SourceFile *get_file_unlocked(FileID id) const;
+        /**
+         * @brief Inserts a validated buffer while the caller holds no lock.
+         *
+         * @param[in] normalized Normalized lookup path.
+         * @param[in] content Validated source buffer.
+         * @param[in] replace True to replace an existing file's content.
+         * @param[in] virtual_file True for synthesized files.
+         * @return Assigned or existing file ID.
+         */
+        FileID insert_file(std::string normalized, SourceBuffer content,
+                           bool replace, bool virtual_file);
 
         mutable std::mutex mutex_; ///< Guards every field below.
         std::vector<std::unique_ptr<SourceFile>> files_; ///< Address-stable file storage.
         std::unordered_map<std::string, FileID> paths_; ///< Normalized path to ID.
+        SourceBufferOptions buffer_options_; ///< Loader policy for new content.
+        SourceLoadError last_error_; ///< Most recent load/validation failure.
         FileID next_id_ = 1; ///< Next ID to assign; never reused.
     };
 

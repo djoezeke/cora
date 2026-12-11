@@ -47,7 +47,7 @@ namespace cora::core
     // =======================================================================
     // SourceFile
     // =======================================================================
-    SourceFile::SourceFile(FileID id, std::string path, std::string content,
+    SourceFile::SourceFile(FileID id, std::string path, SourceBuffer content,
                            bool virtual_file)
         : id_(id), path_(std::move(path)), content_(std::move(content)),
           virtual_(virtual_file)
@@ -59,9 +59,10 @@ namespace cora::core
     {
         line_starts_.clear();
         line_starts_.push_back(0);
-        for (std::size_t index = 0; index < content_.size(); ++index)
+        const std::string_view text = content_.view();
+        for (std::size_t index = 0; index < text.size(); ++index)
         {
-            if (content_[index] == '\n' && index + 1 < content_.size())
+            if (text[index] == '\n' && index + 1 < text.size())
             {
                 line_starts_.push_back(static_cast<std::uint32_t>(index + 1));
             }
@@ -112,16 +113,17 @@ namespace cora::core
         {
             return {};
         }
+        const std::string_view text = content_.view();
         const std::size_t start = line_starts_[index];
         std::size_t end = index + 1 < line_starts_.size()
                               ? line_starts_[index + 1]
-                              : content_.size();
+                              : text.size();
         while (end > start &&
-               (content_[end - 1] == '\n' || content_[end - 1] == '\r'))
+               (text[end - 1] == '\n' || text[end - 1] == '\r'))
         {
             --end;
         }
-        return std::string_view(content_).substr(start, end - start);
+        return text.substr(start, end - start);
     }
 
     SourceSpan SourceFile::span(std::uint32_t start,
@@ -131,7 +133,7 @@ namespace cora::core
         return SourceSpan{id_, std::min(start, limit), std::min(end, limit)};
     }
 
-    void SourceFile::update(std::string content)
+    void SourceFile::update(SourceBuffer content)
     {
         content_ = std::move(content);
         ++revision_;
@@ -141,6 +143,29 @@ namespace cora::core
     // =======================================================================
     // SourceManager
     // =======================================================================
+    SourceManager::SourceManager(SourceBufferOptions options)
+        : buffer_options_(options)
+    {
+    }
+
+    SourceBufferOptions SourceManager::buffer_options() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return buffer_options_;
+    }
+
+    void SourceManager::set_buffer_options(SourceBufferOptions options)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        buffer_options_ = options;
+    }
+
+    SourceLoadError SourceManager::last_error() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return last_error_;
+    }
+
     std::string SourceManager::normalize_path(std::string_view path)
     {
         return normalize_path_unlocked(path);
@@ -170,6 +195,74 @@ namespace cora::core
                                            std::string content, bool replace)
     {
         const std::string normalized = normalize_path(path);
+
+        // Avoid validating content that will not be stored. The replace check
+        // is advisory; insert_file re-checks under the lock.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto found = paths_.find(normalized);
+            if (found != paths_.end() && !replace)
+            {
+                last_error_ = {};
+                return found->second;
+            }
+        }
+
+        SourceBufferOptions options;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            options = buffer_options_;
+        }
+
+        SourceBufferResult loaded =
+            SourceBuffer::from_bytes(std::move(content), options);
+        if (!loaded.has_value())
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            last_error_ = loaded.error();
+            return INVALID_FILE_ID;
+        }
+
+        return insert_file(std::move(normalized), std::move(loaded).value(),
+                           replace, true);
+    }
+
+    FileID SourceManager::add_file(std::string path, bool replace)
+    {
+        const std::string normalized = normalize_path(path);
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto found = paths_.find(normalized);
+            if (found != paths_.end() && !replace)
+            {
+                last_error_ = {};
+                return found->second;
+            }
+        }
+
+        SourceBufferOptions options;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            options = buffer_options_;
+        }
+
+        SourceBufferResult loaded = SourceBuffer::load(normalized, options);
+        if (!loaded.has_value())
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            last_error_ = loaded.error();
+            return INVALID_FILE_ID;
+        }
+
+        return insert_file(std::move(normalized), std::move(loaded).value(),
+                           replace, false);
+    }
+
+    FileID SourceManager::insert_file(std::string normalized,
+                                      SourceBuffer content, bool replace,
+                                      bool virtual_file)
+    {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto found = paths_.find(normalized);
         if (found != paths_.end())
@@ -179,38 +272,17 @@ namespace cora::core
             {
                 existing->update(std::move(content));
             }
+            last_error_ = {};
             return found->second;
         }
 
         const FileID id = next_id_++;
-        auto file = std::make_unique<SourceFile>(id, normalized,
-                                                 std::move(content), true);
+        auto file = std::make_unique<SourceFile>(
+            id, std::move(normalized), std::move(content), virtual_file);
         files_.push_back(std::move(file));
-        paths_.emplace(normalized, id);
+        paths_.emplace(files_.back()->path(), id);
+        last_error_ = {};
         return id;
-    }
-
-    FileID SourceManager::add_file(std::string path, bool replace)
-    {
-        const std::string normalized = normalize_path(path);
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            const auto found = paths_.find(normalized);
-            if (found != paths_.end())
-            {
-                if (!replace)
-                {
-                    return found->second;
-                }
-            }
-        }
-
-        std::optional<std::string> content = read_file(normalized);
-        if (!content)
-        {
-            return INVALID_FILE_ID;
-        }
-        return add_virtual_file(normalized, std::move(*content), replace);
     }
 
     std::optional<std::string>
@@ -263,6 +335,13 @@ namespace cora::core
         return file == nullptr ? nullptr : &file->content();
     }
 
+    const SourceBuffer *SourceManager::get_buffer(FileID id) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const SourceFile *file = get_file_unlocked(id);
+        return file == nullptr ? nullptr : &file->buffer();
+    }
+
     std::string_view SourceManager::get_source_view(FileID id) const
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -313,13 +392,29 @@ namespace cora::core
 
     bool SourceManager::update_file(FileID id, std::string content)
     {
+        SourceBufferOptions options;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            options = buffer_options_;
+        }
+
+        SourceBufferResult loaded =
+            SourceBuffer::from_bytes(std::move(content), options);
+        if (!loaded.has_value())
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            last_error_ = loaded.error();
+            return false;
+        }
+
         std::lock_guard<std::mutex> lock(mutex_);
         SourceFile *file = get_file_unlocked(id);
         if (file == nullptr)
         {
             return false;
         }
-        file->update(std::move(content));
+        file->update(std::move(loaded).value());
+        last_error_ = {};
         return true;
     }
 
@@ -345,6 +440,7 @@ namespace cora::core
         std::lock_guard<std::mutex> lock(mutex_);
         files_.clear();
         paths_.clear();
+        last_error_ = {};
         next_id_ = 1;
     }
 
