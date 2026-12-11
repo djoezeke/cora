@@ -15,6 +15,7 @@
 #include <Cora/AST/AST.h>
 #include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Parser/Config.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -24,7 +25,7 @@
 
 namespace cora::diag
 {
-class DiagnosticEngine; ///< Sink for translated parser diagnostics.
+    class DiagnosticEngine; ///< Sink for translated parser diagnostics.
 }
 
 namespace cora::parser
@@ -158,7 +159,13 @@ namespace cora::parser
     decodeCharLiteral(std::string_view text, LiteralError *error = nullptr);
 
     /**
-     * @brief Recursive-descent parser for one token stream.
+     * @brief Recursive-descent declaration/statement parser with Pratt
+     *        expressions.
+     *
+     * Declarations and statements are parsed by dedicated recursive-descent
+     * routines. Expressions use precedence climbing (Pratt parsing), so each
+     * binary operator consumes one left and one right operand and precedence
+     * is carried as an integer rather than encoded in a routine per level.
      *
      * The parser borrows the destination `AST` and its token pool; both must
      * outlive the parser. Construction does not parse; `parse()` performs the
@@ -192,6 +199,47 @@ namespace cora::parser
         [[nodiscard]] const ast::AST &ast() const noexcept { return m_ast; }
 
     private:
+        /**
+         * @brief Half-open range of node or token words in `AST::extra_data`.
+         */
+        struct ListRange
+        {
+            ast::Node::EIndex at = ast::Node::ENull; ///< First list word, or `ENull`.
+            std::uint32_t count = 0;                 ///< Number of list words.
+        };
+
+        /**
+         * @brief Marks the start of a list under construction.
+         *
+         * Lists are staged in `m_list_scratch` so nested parse routines can
+         * append their own temporaries without interleaving the outer list.
+         *
+         * @return Scratch index of the first list element.
+         */
+        [[nodiscard]] std::size_t beginList() noexcept
+        {
+            return m_list_scratch.size();
+        }
+        /**
+         * @brief Appends one word to the list under construction.
+         *
+         * @param[in] item Node or token index to append.
+         */
+        void appendListItem(ast::Node::NIndex item)
+        {
+            m_list_scratch.push_back(item);
+        }
+        /**
+         * @brief Commits a staged list to `AST::extra_data`.
+         *
+         * The words from `start` through the current scratch end are copied
+         * into the tree and then popped, restoring any enclosing list.
+         *
+         * @param[in] start Scratch index returned by `beginList`.
+         * @return Committed extra-data range.
+         */
+        [[nodiscard]] ListRange commitList(std::size_t start);
+
         /**
          * @brief Finalizes the root node and declaration ranges.
          */
@@ -474,10 +522,12 @@ namespace cora::parser
         /**
          * @brief Parses a parenthesized parameter list.
          *
+         * Parameter nodes are staged in the parser's shared list scratch so
+         * the caller can merge receiver and method parameters before commit.
+         *
          * @param[in] named True when parameters carry names.
-         * @return Parameter nodes in source order.
          */
-        std::vector<ast::Node::NIndex> parseParamList(bool named);
+        void parseParamList(bool named);
         /// @brief Skips a generic parameter list, if present.
         void skipGenericParams();
         /// @brief Skips a generic argument list, if present.
@@ -560,9 +610,12 @@ namespace cora::parser
         /**
          * @brief Parses a call argument list.
          *
-         * @return Argument nodes in source order.
+         * Arguments are staged in the shared list scratch and committed as one
+         * contiguous extra-data range.
+         *
+         * @return Committed argument range.
          */
-        std::vector<ast::Node::NIndex> parseArguments();
+        ListRange parseArguments();
 
         /**
          * @brief Parses a type annotation.
@@ -633,12 +686,13 @@ namespace cora::parser
          */
         [[nodiscard]] static bool startsDeclaration(Token::Tag tag) noexcept;
 
-        ast::AST &m_ast; ///< Destination tree, borrowed.
-        Config m_config; ///< Parser policy.
-        std::size_t m_cursor = 0; ///< Current token index.
-        std::size_t m_limit = 0;  ///< Error limit threshold.
-        bool m_emitting = true;   ///< False after the error limit is reached.
-        std::vector<ast::Node::NIndex> m_topLevel; ///< Parsed top-level nodes.
+    private:
+        ast::AST &m_ast;                               ///< Destination tree, borrowed.
+        Config m_config;                               ///< Parser policy.
+        std::size_t m_cursor = 0;                      ///< Current token index.
+        std::size_t m_limit = 0;                       ///< Error limit threshold.
+        bool m_emitting = true;                        ///< False after the error limit is reached.
+        std::vector<ast::Node::NIndex> m_list_scratch; ///< Reusable stack for list construction.
     };
 
     /**

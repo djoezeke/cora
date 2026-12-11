@@ -1,25 +1,38 @@
 /**
  * @file Lexer.h
- * @brief Declares the Cora lexer that turns source bytes into tokens.
+ * @brief Declares the allocation-free Cora token scanner.
+ *
+ * The lexer is a single-pass cursor over an immutable source view. Every call
+ * to `next()` advances that cursor past exactly one emitted token, including
+ * documentation and error tokens. No scan allocates; only `lex()` allocates
+ * when it builds the owning `TokenList`.
  */
 #ifndef CORA_LEXER_LEXER_H
 #define CORA_LEXER_LEXER_H
 
 #include <Cora/Lexer/Config.h>
 #include <Cora/Lexer/TokenList.h>
+
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace cora::lexer
 {
 
     /**
-     * @brief Single-pass lexer over one immutable source buffer.
+     * @brief Single-pass, allocation-free lexer over one source buffer.
      *
-     * The lexer borrows the source view for its entire lifetime and advances
-     * an internal byte cursor. `next()` is the streaming interface; `lex()`
-     * repeatedly calls it and returns an owning token list. The lexer is not
-     * thread-safe, but independent instances may run concurrently.
+     * The scanner owns no source bytes and performs no heap allocation while
+     * producing a token. Its only mutable state is the byte cursor, so
+     * independent instances may run concurrently.
+     *
+     * The scanner is a state machine in the dataflow sense: the next token is
+     * a pure function of `(source, cursor, config)`. It does not retain
+     * partially scanned tokens between calls and it never backtracks.
+     *
+     * @note Source buffers are limited to 4 GiB because token locations are
+     *       32-bit.
      */
     class Lexer final
     {
@@ -39,17 +52,36 @@ namespace cora::lexer
          * @brief Scans and returns the next token.
          *
          * Returns `T_EOF` once the buffer is exhausted; subsequent calls keep
-         * returning `T_EOF`.
+         * returning `T_EOF`. The returned token borrows no memory and remains
+         * valid independently of the lexer.
          *
-         * @return Next token, including error tokens.
+         * @return Next token, including trivia and error tokens.
          */
         [[nodiscard]] Token next() noexcept;
+
         /**
          * @brief Scans the remaining source into an owning token list.
          *
          * @return All tokens through the terminating `T_EOF`.
          */
         [[nodiscard]] TokenList<> lex();
+
+        /**
+         * @brief Rewinds the scanner to the first byte.
+         *
+         * The source view and configuration are retained.
+         */
+        void reset() noexcept
+        {
+            m_pos = 0;
+        }
+
+        /// @brief Returns the byte offset of the next unscanned character.
+        [[nodiscard]] std::size_t position() const noexcept { return m_pos; }
+        /// @brief Returns the borrowed source buffer.
+        [[nodiscard]] std::string_view source() const noexcept { return m_source; }
+        /// @brief Returns the active lexer policy.
+        [[nodiscard]] Config config() const noexcept { return m_config; }
 
     private:
         /**
@@ -100,7 +132,6 @@ namespace cora::lexer
         std::string_view m_source; ///< Borrowed source buffer.
         Config m_config;           ///< Lexer policy.
         std::size_t m_pos = 0;     ///< Current byte offset.
-        bool m_finished = false;   ///< True after `T_EOF` has been emitted.
     };
 
 } // namespace cora::lexer

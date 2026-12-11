@@ -97,11 +97,11 @@ namespace cora::cir
          */
         struct StructInfo
         {
-            uint32_t type_id = 0; ///< Index into `CIR::type_table`.
-            std::vector<std::string> field_names; ///< Fields in declaration order.
-            std::vector<uint32_t> field_types;    ///< Field type indices.
+            uint32_t type_id = 0;                                  ///< Index into `CIR::type_table`.
+            std::vector<std::string> field_names;                  ///< Fields in declaration order.
+            std::vector<uint32_t> field_types;                     ///< Field type indices.
             std::unordered_map<std::string, uint32_t> field_index; ///< Field ordinal lookup.
-            std::unordered_map<std::string, uint32_t> methods; ///< Method name to function ref.
+            std::unordered_map<std::string, uint32_t> methods;     ///< Method name to function ref.
         };
 
         // ---- declarations ------------------------------------------------
@@ -470,16 +470,16 @@ namespace cora::cir
         [[nodiscard]] InstRef symbol_ref(std::string_view name, uint32_t type,
                                          LazySrcLoc src);
 
-        const ast::AST &ast_;          ///< Parsed source being lowered.
-        CIR &cir_;                     ///< Destination representation.
-        Builder builder_;              ///< Emission helper bound to `cir_`.
-        support::InternPool *pool_ = nullptr; ///< Optional canonical symbol pool.
-        std::vector<Scope> scopes_;    ///< Lexical scopes, innermost last.
-        std::vector<LoopContext> loops_; ///< Active loops, innermost last.
-        std::unordered_map<std::string, uint32_t> fn_types_; ///< Function type cache.
+        const ast::AST &ast_;                                 ///< Parsed source being lowered.
+        CIR &cir_;                                            ///< Destination representation.
+        Builder builder_;                                     ///< Emission helper bound to `cir_`.
+        support::InternPool *pool_ = nullptr;                 ///< Optional canonical symbol pool.
+        std::vector<Scope> scopes_;                           ///< Lexical scopes, innermost last.
+        std::vector<LoopContext> loops_;                      ///< Active loops, innermost last.
+        std::unordered_map<std::string, uint32_t> fn_types_;  ///< Function type cache.
         std::unordered_map<std::string, StructInfo> structs_; ///< Struct layout cache.
-        uint32_t current_return_type_ = 0; ///< Return type of the active function.
-        bool current_fn_returns_value_ = false; ///< True when a return value is required.
+        uint32_t current_return_type_ = 0;                    ///< Return type of the active function.
+        bool current_fn_returns_value_ = false;               ///< True when a return value is required.
     };
 
 } // namespace cora::cir

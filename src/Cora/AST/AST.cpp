@@ -438,8 +438,8 @@ namespace cora::ast
         {
             Token eof{};
             eof.tag = Token::Tag::T_EOF;
-            eof.loc.start = source.size();
-            eof.loc.end = source.size();
+            eof.loc.start = static_cast<std::uint32_t>(source.size());
+            eof.loc.end = static_cast<std::uint32_t>(source.size());
             return eof;
         }
         return tokens.token(index);
@@ -458,6 +458,20 @@ namespace cora::ast
             return {};
         }
         return std::string_view(source).substr(start, finish - start);
+    }
+
+    Token::Loc AST::tokenLoc(TIndex index) const noexcept
+    {
+        if (index == Node::TNull || index >= tokens.size())
+        {
+            return {};
+        }
+        return tokens.token(index).loc;
+    }
+
+    std::string_view AST::tokenVal(TIndex index) const noexcept
+    {
+        return tokenText(index);
     }
 
     core::SourceSpan AST::tokenSpan(TIndex index) const

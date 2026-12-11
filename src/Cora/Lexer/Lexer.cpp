@@ -9,6 +9,7 @@
  */
 
 #include <Cora/Lexer/Lexer.h>
+
 #include <cctype>
 #include <cstdint>
 
@@ -162,48 +163,6 @@ namespace cora::lexer
         {
             return isDigit(c, 16);
         }
-
-        /**
-         * @brief Maps an identifier spelling to its keyword tag.
-         *
-         * @param[in] text Identifier text.
-         * @return Keyword tag, or `T_IDENT` when the spelling is not reserved.
-         */
-        [[nodiscard]] Token::Tag keyword(std::string_view text) noexcept
-        {
-#define CORA_KEYWORD(word, tag) \
-    if (text == word)           \
-    return Token::Tag::tag
-            CORA_KEYWORD("import", T_IMPORT);
-            CORA_KEYWORD("struct", T_STRUCT);
-            CORA_KEYWORD("enum", T_ENUM);
-            CORA_KEYWORD("type", T_TYPE);
-            CORA_KEYWORD("fn", T_FN);
-            CORA_KEYWORD("func", T_FN);
-            CORA_KEYWORD("export", T_EXPORT);
-            CORA_KEYWORD("pub", T_EXPORT);
-            CORA_KEYWORD("let", T_LET);
-            CORA_KEYWORD("var", T_VAR);
-            CORA_KEYWORD("mut", T_VAR);
-            CORA_KEYWORD("extern", T_EXTERN);
-            CORA_KEYWORD("const", T_CONST);
-            CORA_KEYWORD("if", T_IF);
-            CORA_KEYWORD("else", T_ELSE);
-            CORA_KEYWORD("while", T_WHILE);
-            CORA_KEYWORD("for", T_FOR);
-            CORA_KEYWORD("in", T_IN);
-            CORA_KEYWORD("match", T_MATCH);
-            CORA_KEYWORD("defer", T_DEFER);
-            CORA_KEYWORD("return", T_RETURN);
-            CORA_KEYWORD("break", T_BREAK);
-            CORA_KEYWORD("continue", T_CONTINUE);
-            CORA_KEYWORD("true", T_TRUE);
-            CORA_KEYWORD("false", T_FALSE);
-            CORA_KEYWORD("null", T_NULLLIT);
-            CORA_KEYWORD("bool", T_TBOOL);
-#undef CORA_KEYWORD
-            return Token::Tag::T_IDENT;
-        }
     } // namespace
 
     Token Lexer::makeToken(Token::Tag tag, std::size_t start) const noexcept
@@ -217,11 +176,6 @@ namespace cora::lexer
 
     Token Lexer::next() noexcept
     {
-        if (m_finished)
-        {
-            return makeToken(Token::Tag::T_EOF, m_source.size());
-        }
-
         Token trivia{};
         if (skipTrivia(trivia))
         {
@@ -341,7 +295,6 @@ namespace cora::lexer
     {
         if (m_pos >= m_source.size())
         {
-            m_finished = true;
             return makeToken(Token::Tag::T_EOF, m_source.size());
         }
 
@@ -540,7 +493,7 @@ namespace cora::lexer
             m_pos += decoded.length;
         }
         const std::string_view text = m_source.substr(start, m_pos - start);
-        return makeToken(keyword(text), start);
+        return makeToken(Token::getKeyword(text), start);
     }
 
     Token Lexer::scanNumber(std::size_t start) noexcept
@@ -606,6 +559,10 @@ namespace cora::lexer
         if (m_pos < m_source.size() &&
             isIdentifierStart(static_cast<unsigned char>(m_source[m_pos])))
         {
+            // Suffixes name type aliases, so the spelling is open-ended: the
+            // parser resolves whether it names a built-in or user alias. The
+            // lexer only classifies obviously floating suffixes (`f`, `f128`,
+            // `bf16`, ...) so `7f` and `7f128` are float literals.
             const std::size_t suffix_start = m_pos;
             while (m_pos < m_source.size() &&
                    isIdentifierContinue(static_cast<unsigned char>(
@@ -613,16 +570,11 @@ namespace cora::lexer
                 ++m_pos;
             const std::string_view suffix =
                 m_source.substr(suffix_start, m_pos - suffix_start);
+            const char first = suffix.front();
             const bool float_suffix =
-                suffix == "f" || suffix == "f32" || suffix == "f64";
-            const bool integer_suffix =
-                !suffix.empty() &&
-                (suffix.front() == 'u' || suffix.front() == 'U' ||
-                 suffix.front() == 'i' || suffix.front() == 'I' ||
-                 suffix.front() == 'l' || suffix.front() == 'L');
-            if (!float_suffix && !integer_suffix)
-                return makeToken(Token::Tag::T_ERR_INVALID_NUMERIC_SUFFIX,
-                                 start);
+                first == 'f' || first == 'F' ||
+                (suffix.size() > 1 && (first == 'b' || first == 'B') &&
+                 (suffix[1] == 'f' || suffix[1] == 'F'));
             is_float = is_float || float_suffix;
         }
         return makeToken(is_float ? Token::Tag::T_FLTLIT : Token::Tag::T_INTLIT,

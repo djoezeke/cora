@@ -38,10 +38,10 @@ namespace cora::ast
      */
     struct ParseError
     {
-        diag::Severity severity = diag::Severity::Error; ///< Diagnostic severity.
+        diag::Severity severity = diag::Severity::Error;    ///< Diagnostic severity.
         diag::DiagID id = diag::DiagID::err_expected_token; ///< Stable diagnostic ID.
-        core::SourceSpan span{}; ///< Source range associated with the error.
-        std::string message;     ///< Human-readable description.
+        core::SourceSpan span{};                            ///< Source range associated with the error.
+        std::string message;                                ///< Human-readable description.
     };
 
     // -----------------------------------------------------------------------
@@ -59,15 +59,15 @@ namespace cora::ast
      */
     struct DeclInfo
     {
-        Node::NIndex node = Node::NNull; ///< Declaration root node.
-        Node::NIndex node_begin = Node::NNull; ///< First node owned by the declaration.
-        Node::NIndex node_end = Node::NNull; ///< One past the last owned node (exclusive).
+        Node::NIndex node = Node::NNull;        ///< Declaration root node.
+        Node::NIndex node_begin = Node::NNull;  ///< First node owned by the declaration.
+        Node::NIndex node_end = Node::NNull;    ///< One past the last owned node (exclusive).
         Node::EIndex extra_begin = Node::ENull; ///< First extra-data entry.
-        Node::EIndex extra_end = Node::ENull; ///< One past the last extra entry (exclusive).
+        Node::EIndex extra_end = Node::ENull;   ///< One past the last extra entry (exclusive).
         Node::TIndex first_token = Node::TNull; ///< First token in the declaration.
-        Node::TIndex last_token = Node::TNull; ///< Last token in the declaration.
-        std::uint32_t start_offset = 0; ///< Byte offset of the first token.
-        std::uint32_t end_offset = 0;   ///< Byte offset one past the declaration.
+        Node::TIndex last_token = Node::TNull;  ///< Last token in the declaration.
+        std::uint32_t start_offset = 0;         ///< Byte offset of the first token.
+        std::uint32_t end_offset = 0;           ///< Byte offset one past the declaration.
     };
 
     /**
@@ -125,6 +125,10 @@ namespace cora::ast
      */
     struct AST
     {
+    public:
+        using ByteOffset = std::uint32_t;
+        using TokenIndex = std::uint32_t;
+
         using NIndex = Node::NIndex; ///< Node index type.
         using TIndex = Node::TIndex; ///< Token index type.
         using EIndex = Node::EIndex; ///< Extra-data index type.
@@ -135,28 +139,28 @@ namespace cora::ast
         static constexpr EIndex ENull = Node::ENull; ///< "Empty list" sentinel.
         static constexpr TIndex TNull = Node::TNull; ///< "No token" sentinel.
 
-        AST(); ///< Creates an empty tree with a null node sentinel.
-        AST(const AST &) = default; ///< Deep-copies every section.
-        AST(AST &&) noexcept = default; ///< Transfers storage without copying.
-        AST &operator=(const AST &) = default; ///< Deep-copies every section.
+        AST();                                     ///< Creates an empty tree with a null node sentinel.
+        AST(const AST &) = default;                ///< Deep-copies every section.
+        AST(AST &&) noexcept = default;            ///< Transfers storage without copying.
+        AST &operator=(const AST &) = default;     ///< Deep-copies every section.
         AST &operator=(AST &&) noexcept = default; ///< Transfers storage without copying.
-        ~AST() = default; ///< Releases all owned storage.
+        ~AST() = default;                          ///< Releases all owned storage.
 
         // -------- Storage ----------------------------------------------------
-        NodeList<> nodes; ///< Compact node columns.
-        lexer::TokenList<> tokens; ///< Token pool referenced by node main tokens.
-        std::vector<NIndex> extra_data{ENull}; ///< Variable-length payload words.
-        std::string source; ///< Original source text, including trivia.
+        NodeList<> nodes;                             ///< Compact node columns.
+        lexer::TokenList<> tokens;                    ///< Token pool referenced by node main tokens.
+        std::vector<NIndex> extra_data{ENull};        ///< Variable-length payload words.
+        std::string source;                           ///< Original source text, including trivia.
         core::FileID file_id = core::INVALID_FILE_ID; ///< Stable source identity.
 
-        NIndex root = NNull; ///< Translation-unit root, or `NNull`.
+        NIndex root = NNull;            ///< Translation-unit root, or `NNull`.
         std::vector<ParseError> errors; ///< Diagnostics produced while parsing.
-        std::vector<DeclInfo> decls; ///< Top-level declarations in source order.
+        std::vector<DeclInfo> decls;    ///< Top-level declarations in source order.
 
         // Side tables for O(1) source spans. They are kept parallel to the
         // node arrays and survive incremental subtree copies.
         std::vector<TIndex> node_first_token; ///< Per-node first token.
-        std::vector<TIndex> node_last_token; ///< Per-node last token.
+        std::vector<TIndex> node_last_token;  ///< Per-node last token.
 
         /// @brief Removes every node, token, payload, and diagnostic.
         void clear();
@@ -364,6 +368,23 @@ namespace cora::ast
          */
         [[nodiscard]] core::SourceSpan tokenSpan(TIndex index) const;
         /**
+         * @brief Returns the 32-bit source location of token `index`.
+         *
+         * @param[in] index Token index.
+         * @return Token location; `{0, 0}` for a null or out-of-range token.
+         */
+        [[nodiscard]] Token::Loc tokenLoc(TIndex index) const noexcept;
+        /**
+         * @brief Returns the source spelling of token `index`.
+         *
+         * This is a convenience alias for `tokenText` used by passes that
+         * treat tokens as their decoded value.
+         *
+         * @param[in] index Token index.
+         * @return Source slice, or an empty view for a null token.
+         */
+        [[nodiscard]] std::string_view tokenVal(TIndex index) const noexcept;
+        /**
          * @brief Returns the source span covered by a node.
          *
          * @param[in] index Node index.
@@ -415,8 +436,9 @@ namespace cora::ast
         [[nodiscard]] bool validate(std::string *error = nullptr) const;
 
     private:
-        /// Reserve node index 0 (`NNull`) before the first real node.
-        /// @brief Ensures node index zero exists and is the null sentinel.
+        /**
+         * @brief Ensures node index zero exists and is the null sentinel.
+         */
         void ensureNodeSentinel();
     };
 

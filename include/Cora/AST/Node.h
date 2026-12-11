@@ -5,13 +5,14 @@
  * The layout deliberately mirrors Zig's AST node: a one-byte tag, a 32-bit
  * main-token index, and a 12-byte payload union. Nodes are stored in a
  * structure-of-arrays `NodeList`, and variable-sized payloads live in a
- * separate `extra_data` array. A node is therefore at most 24 bytes and the
+ * separate `extra_data` array. A node is therefore only 20 bytes and the
  * parser can scan just the tag column without touching payloads.
  */
 #ifndef CORA_AST_NODE_H
 #define CORA_AST_NODE_H
 
 #include <cstdint>
+#include <type_traits>
 
 // ---------------------------------------------------------------------------
 // Cora AST node
@@ -98,8 +99,8 @@ namespace cora::ast
         using TIndex = std::uint32_t; ///< Token reference; `TNull` means none.
         using EIndex = std::uint32_t; ///< Reference into `AST::extra_data`.
 
-        static constexpr NIndex NNull = 0; ///< Sentinel for "no node".
-        static constexpr EIndex ENull = 0; ///< Sentinel for "empty list".
+        static constexpr NIndex NNull = 0;          ///< Sentinel for "no node".
+        static constexpr EIndex ENull = 0;          ///< Sentinel for "empty list".
         static constexpr TIndex TNull = UINT32_MAX; ///< Sentinel for "no token".
 
         /**
@@ -114,7 +115,7 @@ namespace cora::ast
 #define CORA_AST_TAG_ENUM(name) name,
             CORA_AST_NODE_TAGS(CORA_AST_TAG_ENUM)
 #undef CORA_AST_TAG_ENUM
-                Count
+            Count
         };
 
         // -------- Node payload ------------------------------------------------
@@ -157,7 +158,7 @@ namespace cora::ast
              */
             struct
             {
-                EIndex at;          ///< First list element.
+                EIndex at;           ///< First list element.
                 std::uint32_t count; ///< Number of elements.
             } extra_data;
 
@@ -198,8 +199,8 @@ namespace cora::ast
              */
             struct
             {
-                NIndex callee;       ///< Callee expression.
-                EIndex args;         ///< First argument node.
+                NIndex callee;           ///< Callee expression.
+                EIndex args;             ///< First argument node.
                 std::uint32_t arg_count; ///< Number of arguments.
             } call;
 
@@ -212,8 +213,8 @@ namespace cora::ast
              */
             struct
             {
-                NIndex type;         ///< Struct type name node.
-                EIndex fields;       ///< First field pair.
+                NIndex type;               ///< Struct type name node.
+                EIndex fields;             ///< First field pair.
                 std::uint32_t field_count; ///< Number of field pairs.
             } struct_init;
 
@@ -226,9 +227,9 @@ namespace cora::ast
              */
             struct
             {
-                EIndex params;       ///< First parameter node.
+                EIndex params;             ///< First parameter node.
                 std::uint32_t param_count; ///< Number of parameter nodes.
-                NIndex body;         ///< Body block, or `NNull`.
+                NIndex body;               ///< Body block, or `NNull`.
             } fn_decl;
 
             // ForC: [init, condition, step] in extra_data + loop body.
@@ -237,9 +238,9 @@ namespace cora::ast
              */
             struct
             {
-                EIndex parts;        ///< First of the init/condition/step nodes.
+                EIndex parts;             ///< First of the init/condition/step nodes.
                 std::uint32_t part_count; ///< Number of present parts.
-                NIndex body;         ///< Loop body.
+                NIndex body;              ///< Loop body.
             } for_c;
 
             // ForRange: binding (or NNull), iterable expression, loop body.
@@ -259,7 +260,7 @@ namespace cora::ast
              */
             struct
             {
-                NIndex base; ///< Base expression.
+                NIndex base;  ///< Base expression.
                 TIndex field; ///< Field-name token.
             } field_access;
 
@@ -279,10 +280,13 @@ namespace cora::ast
         Tag tag = Tag::Malformed; ///< Node kind.
         // (3 bytes tail padding)
         TIndex main_token = TNull; ///< Primary token, or `TNull`.
-        Data data{}; ///< Tag-specific payload.
+        Data data{};               ///< Tag-specific payload.
     };
 
-    static_assert(sizeof(Node) <= 24, "AST node must stay compact");
+    static_assert(sizeof(Node) == 20,
+                  "AST node must remain a fixed 20-byte value");
+    static_assert(std::is_trivially_copyable_v<Node>,
+                  "AST nodes must be trivially copyable");
 
     /**
      * @brief Returns the canonical spelling of a node tag.

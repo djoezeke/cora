@@ -219,6 +219,19 @@ namespace cora::parser
     {
     }
 
+    Parser::ListRange Parser::commitList(std::size_t start)
+    {
+        const std::size_t count = m_list_scratch.size() - start;
+        ListRange range;
+        if (count != 0)
+        {
+            range.at = m_ast.addExtra(m_list_scratch.data() + start, count);
+            range.count = static_cast<std::uint32_t>(count);
+        }
+        m_list_scratch.resize(start);
+        return range;
+    }
+
     const ast::AST &Parser::parse()
     {
         m_ast.nodes.clear();
@@ -229,7 +242,7 @@ namespace cora::parser
         m_ast.decls.clear();
         m_ast.node_first_token.clear();
         m_ast.node_last_token.clear();
-        m_topLevel.clear();
+        m_list_scratch.clear();
         m_cursor = 0;
         m_limit = contentTokenCount();
         m_emitting = true;
@@ -265,14 +278,15 @@ namespace cora::parser
     void Parser::finishRoot()
     {
         Node::Data data{};
-        data.extra_data.at = m_ast.addExtra(m_topLevel);
-        data.extra_data.count = static_cast<std::uint32_t>(m_topLevel.size());
+        const ListRange declarations = commitList(0);
+        data.extra_data.at = declarations.at;
+        data.extra_data.count = declarations.count;
         const Node::TIndex first =
-            m_topLevel.empty() ? Node::TNull
-                               : m_ast.firstToken(m_topLevel.front());
+            m_ast.decls.empty() ? Node::TNull
+                                : m_ast.decls.front().first_token;
         const Node::TIndex last =
-            m_topLevel.empty() ? Node::TNull
-                               : m_ast.lastToken(m_topLevel.back());
+            m_ast.decls.empty() ? Node::TNull
+                                : m_ast.decls.back().last_token;
         m_ast.root = m_ast.addNode(Node::Tag::Root, Node::TNull, data, first,
                                    last);
     }
@@ -315,7 +329,7 @@ namespace cora::parser
                 static_cast<std::uint32_t>(m_ast.token(last).loc.end);
         }
         m_ast.decls.push_back(decl);
-        m_topLevel.push_back(node);
+        appendListItem(node);
     }
 
     // -----------------------------------------------------------------------
@@ -337,8 +351,8 @@ namespace cora::parser
         {
             offset = m_ast.tokens.start(limit);
         }
-        eof.loc.start = offset;
-        eof.loc.end = offset;
+        eof.loc.start = static_cast<std::uint32_t>(offset);
+        eof.loc.end = static_cast<std::uint32_t>(offset);
         return eof;
     }
 
@@ -877,7 +891,7 @@ namespace cora::parser
 
         skipGenericParams();
 
-        std::vector<Node::NIndex> fields;
+        const std::size_t field_list = beginList();
         if (!expect(Tag::T_LCURLY))
         {
             synchronizeMember();
@@ -903,7 +917,7 @@ namespace cora::parser
             const ast::Node::NIndex field = parseStructMember();
             if (isNode(field))
             {
-                fields.push_back(field);
+                appendListItem(field);
             }
             if (cursor() == before)
             {
@@ -917,9 +931,10 @@ namespace cora::parser
         }
         (void)match(Tag::T_SEMI);
 
+        const ListRange fields = commitList(field_list);
         Node::Data data{};
-        data.extra_data.at = m_ast.addExtra(fields);
-        data.extra_data.count = static_cast<std::uint32_t>(fields.size());
+        data.extra_data.at = fields.at;
+        data.extra_data.count = fields.count;
         return makeNode(Node::Tag::StructDecl, name, data,
                         static_cast<Node::TIndex>(start), previousIndex());
     }
@@ -1033,13 +1048,13 @@ namespace cora::parser
         }
 
         Node::TIndex name = Node::TNull;
-        std::vector<Node::NIndex> params;
+        const std::size_t param_list = beginList();
         if (allow_name && check(Tag::T_LPAREN))
         {
             // Method form: `func(self: *Point) translate(dx: i32) -> void`.
             // The receiver parameter list is merged in front of the regular
             // parameters so lowering sees one uniform signature.
-            const std::vector<Node::NIndex> receiver = parseParamList(true);
+            parseParamList(true);
             if (check(Tag::T_IDENT))
             {
                 name = currentIndex();
@@ -1049,11 +1064,7 @@ namespace cora::parser
             {
                 errorExpected(Tag::T_IDENT);
             }
-            const std::vector<Node::NIndex> method_params =
-                parseParamList(true);
-            params = receiver;
-            params.insert(params.end(), method_params.begin(),
-                          method_params.end());
+            parseParamList(true);
         }
         else
         {
@@ -1068,7 +1079,7 @@ namespace cora::parser
             }
 
             skipGenericParams();
-            params = parseParamList(true);
+            parseParamList(true);
         }
 
         Node::NIndex return_type = Node::NNull;
@@ -1094,23 +1105,24 @@ namespace cora::parser
             (void)match(Tag::T_SEMI);
         }
 
-        std::vector<Node::NIndex> extras = params;
-        extras.push_back(return_type);
+        const std::uint32_t param_count =
+            static_cast<std::uint32_t>(m_list_scratch.size() - param_list);
+        appendListItem(return_type);
+        const ListRange params = commitList(param_list);
         Node::Data data{};
-        data.fn_decl.params = m_ast.addExtra(extras);
-        data.fn_decl.param_count = static_cast<std::uint32_t>(params.size());
+        data.fn_decl.params = params.at;
+        data.fn_decl.param_count = param_count;
         data.fn_decl.body = body;
 
         return makeNode(Node::Tag::FnDecl, name, data, start_token,
                         previousIndex());
     }
 
-    std::vector<ast::Node::NIndex> Parser::parseParamList(bool named)
+    void Parser::parseParamList(bool named)
     {
-        std::vector<Node::NIndex> params;
         if (!expect(Tag::T_LPAREN))
         {
-            return params;
+            return;
         }
 
         while (!atEnd() && !check(Tag::T_RPAREN))
@@ -1124,7 +1136,7 @@ namespace cora::parser
             const Node::NIndex param = parseParam(named);
             if (isNode(param))
             {
-                params.push_back(param);
+                appendListItem(param);
             }
             if (cursor() == before)
             {
@@ -1136,7 +1148,6 @@ namespace cora::parser
         {
             errorUnclosed(Tag::T_LPAREN);
         }
-        return params;
     }
 
     ast::Node::NIndex Parser::parseParam(bool named)
@@ -1363,7 +1374,7 @@ namespace cora::parser
             return makeMalformed();
         }
 
-        std::vector<Node::NIndex> statements;
+        const std::size_t statement_list = beginList();
         while (!atEnd() && !check(Tag::T_RCURLY))
         {
             if (match(Tag::T_DOC_COMMENT))
@@ -1379,7 +1390,7 @@ namespace cora::parser
             const Node::NIndex statement = parseStatement();
             if (isNode(statement))
             {
-                statements.push_back(statement);
+                appendListItem(statement);
             }
             if (cursor() == before)
             {
@@ -1392,10 +1403,10 @@ namespace cora::parser
             errorUnclosed(Tag::T_LCURLY);
         }
 
+        const ListRange statements = commitList(statement_list);
         Node::Data data{};
-        data.extra_data.at = m_ast.addExtra(statements);
-        data.extra_data.count =
-            static_cast<std::uint32_t>(statements.size());
+        data.extra_data.at = statements.at;
+        data.extra_data.count = statements.count;
         return makeNode(Node::Tag::Block, static_cast<Node::TIndex>(start),
                         data, static_cast<Node::TIndex>(start),
                         previousIndex());
@@ -1486,13 +1497,13 @@ namespace cora::parser
         const std::size_t start = cursor();
         (void)advance();
 
-        std::vector<Node::NIndex> statements;
+        const std::size_t part_list = beginList();
         if (!expect(Tag::T_LPAREN))
         {
             (void)match(Tag::T_RPAREN);
             const Node::NIndex body = parseBody();
             Node::Data data{};
-            data.for_c.parts = m_ast.addExtra(statements);
+            data.for_c.parts = Node::ENull;
             data.for_c.part_count = 0;
             data.for_c.body = body;
             return makeNode(Node::Tag::ForC, static_cast<Node::TIndex>(start),
@@ -1615,14 +1626,14 @@ namespace cora::parser
         (void)expect(Tag::T_RPAREN);
 
         const Node::NIndex body = parseBody();
-        statements.push_back(init == Node::NNull ? Node::NNull : init);
-        statements.push_back(cond == Node::NNull ? Node::NNull : cond);
-        statements.push_back(step == Node::NNull ? Node::NNull : step);
+        appendListItem(init);
+        appendListItem(cond);
+        appendListItem(step);
 
+        const ListRange parts = commitList(part_list);
         Node::Data data{};
-        data.for_c.parts = m_ast.addExtra(statements);
-        data.for_c.part_count =
-            static_cast<std::uint32_t>(statements.size());
+        data.for_c.parts = parts.at;
+        data.for_c.part_count = parts.count;
         data.for_c.body = body;
         return makeNode(Node::Tag::ForC, static_cast<Node::TIndex>(start), data,
                         static_cast<Node::TIndex>(start), previousIndex());
@@ -1810,11 +1821,11 @@ namespace cora::parser
             case Tag::T_LPAREN:
             {
                 const std::size_t open = cursor();
-                const std::vector<Node::NIndex> args = parseArguments();
+                const ListRange args = parseArguments();
                 Node::Data data{};
                 data.call.callee = base;
-                data.call.args = m_ast.addExtra(args);
-                data.call.arg_count = static_cast<std::uint32_t>(args.size());
+                data.call.args = args.at;
+                data.call.arg_count = args.count;
                 base = makeNode(Node::Tag::Call,
                                 static_cast<Node::TIndex>(open), data,
                                 m_ast.firstToken(base), previousIndex());
@@ -1984,7 +1995,7 @@ namespace cora::parser
             return makeMalformed();
         }
 
-        std::vector<Node::NIndex> fields;
+        const std::size_t field_list = beginList();
         while (!atEnd() && !check(Tag::T_RCURLY))
         {
             if (match(Tag::T_COMMA) || match(Tag::T_SEMI))
@@ -2020,8 +2031,8 @@ namespace cora::parser
                 value = makeMalformed();
             }
 
-            fields.push_back(field);
-            fields.push_back(value);
+            appendListItem(field);
+            appendListItem(value);
 
             if (!match(Tag::T_COMMA) && !match(Tag::T_SEMI) &&
                 !check(Tag::T_RCURLY))
@@ -2036,11 +2047,11 @@ namespace cora::parser
             errorUnclosed(Tag::T_LCURLY);
         }
 
+        const ListRange fields = commitList(field_list);
         Node::Data data{};
         data.struct_init.type = type;
-        data.struct_init.fields = m_ast.addExtra(fields);
-        data.struct_init.field_count =
-            static_cast<std::uint32_t>(fields.size() / 2);
+        data.struct_init.fields = fields.at;
+        data.struct_init.field_count = fields.count / 2;
 
         const Node::TIndex first =
             type != Node::NNull ? m_ast.firstToken(type)
@@ -2078,7 +2089,7 @@ namespace cora::parser
             return makeMalformed();
         }
 
-        std::vector<Node::NIndex> elements;
+        const std::size_t element_list = beginList();
         while (!atEnd() && !check(Tag::T_RBRACKET))
         {
             if (match(Tag::T_COMMA) || match(Tag::T_SEMI))
@@ -2087,7 +2098,7 @@ namespace cora::parser
             }
 
             const std::size_t before = cursor();
-            elements.push_back(parseExpression());
+            appendListItem(parseExpression());
             if (cursor() == before)
             {
                 (void)advance();
@@ -2107,20 +2118,21 @@ namespace cora::parser
             errorUnclosed(Tag::T_LBRACKET);
         }
 
+        const ListRange elements = commitList(element_list);
         Node::Data data{};
-        data.extra_data.at = m_ast.addExtra(elements);
-        data.extra_data.count = static_cast<std::uint32_t>(elements.size());
+        data.extra_data.at = elements.at;
+        data.extra_data.count = elements.count;
         return makeNode(Node::Tag::ArrayInit, static_cast<Node::TIndex>(start),
                         data, static_cast<Node::TIndex>(start),
                         previousIndex());
     }
 
-    std::vector<ast::Node::NIndex> Parser::parseArguments()
+    Parser::ListRange Parser::parseArguments()
     {
-        std::vector<Node::NIndex> args;
+        const std::size_t arg_list = beginList();
         if (!expect(Tag::T_LPAREN))
         {
-            return args;
+            return {};
         }
 
         while (!atEnd() && !check(Tag::T_RPAREN))
@@ -2131,7 +2143,7 @@ namespace cora::parser
             }
 
             const std::size_t before = cursor();
-            args.push_back(parseExpression());
+            appendListItem(parseExpression());
             if (cursor() == before)
             {
                 (void)advance();
@@ -2150,7 +2162,7 @@ namespace cora::parser
         {
             errorUnclosed(Tag::T_LPAREN);
         }
-        return args;
+        return commitList(arg_list);
     }
 
     // -----------------------------------------------------------------------
@@ -2303,7 +2315,7 @@ namespace cora::parser
         const std::size_t start = cursor();
         (void)advance();
 
-        std::vector<Node::NIndex> params;
+        const std::size_t param_list = beginList();
         if (match(Tag::T_LPAREN))
         {
             while (!atEnd() && !check(Tag::T_RPAREN))
@@ -2312,7 +2324,7 @@ namespace cora::parser
                 {
                     continue;
                 }
-                params.push_back(parseType());
+                appendListItem(parseType());
                 (void)(match(Tag::T_COMMA) || match(Tag::T_SEMI));
             }
             (void)expect(Tag::T_RPAREN);
@@ -2324,11 +2336,13 @@ namespace cora::parser
             return_type = parseType();
         }
 
-        std::vector<Node::NIndex> extras = params;
-        extras.push_back(return_type);
+        const std::uint32_t param_count =
+            static_cast<std::uint32_t>(m_list_scratch.size() - param_list);
+        appendListItem(return_type);
+        const ListRange params = commitList(param_list);
         Node::Data data{};
-        data.fn_decl.params = m_ast.addExtra(extras);
-        data.fn_decl.param_count = static_cast<std::uint32_t>(params.size());
+        data.fn_decl.params = params.at;
+        data.fn_decl.param_count = param_count;
         data.fn_decl.body = Node::NNull;
         return makeNode(Node::Tag::TypeFn, static_cast<Node::TIndex>(start),
                         data, static_cast<Node::TIndex>(start),

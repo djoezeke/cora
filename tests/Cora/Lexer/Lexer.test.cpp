@@ -1,5 +1,11 @@
 #include <Cora/Lexer/Lexer.h>
+#include <Cora/Lexer/TokenNames.h>
+
 #include <catch2/catch_test_macros.hpp>
+
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -103,4 +109,52 @@ TEST_CASE("Lexer handles UTF-8 identifiers and common literal forms",
     REQUIRE(tokens.tag(5) == Tag::T_FLTLIT);
     REQUIRE(tokens.tag(7) == Tag::T_INTLIT);
     REQUIRE(tokens.tag(9) == Tag::T_CHARLIT);
+}
+
+TEST_CASE("Lexer accepts alias-name numeric suffixes",
+          "[lexer][literals][suffix]")
+{
+    constexpr std::string_view source =
+        "0xFFFF_FFFF_u256 1.5f128 2.0f128 7f128";
+    const auto tokens = cora::lexer::Lexer(source).lex();
+
+    REQUIRE(tokens.tag(0) == Tag::T_INTLIT);
+    REQUIRE(tokens.tag(1) == Tag::T_FLTLIT);
+    REQUIRE(tokens.tag(2) == Tag::T_FLTLIT);
+    REQUIRE(tokens.tag(3) == Tag::T_FLTLIT);
+    REQUIRE(tokens.tag(4) == Tag::T_EOF);
+    REQUIRE(source.substr(tokens.start(0), tokens.end(0) - tokens.start(0)) ==
+            "0xFFFF_FFFF_u256");
+}
+
+TEST_CASE("Lexer tokenizes lexer.cora without error tokens",
+          "[lexer][corpus]")
+{
+    const std::string path =
+        std::string(CORA_SOURCE_DIR) + "/lexer.cora";
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.good());
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    const std::string source = buffer.str();
+    REQUIRE_FALSE(source.empty());
+
+    const auto tokens = cora::lexer::Lexer(source).lex();
+    REQUIRE_FALSE(tokens.empty());
+    REQUIRE(tokens.tag(tokens.size() - 1) == Tag::T_EOF);
+
+    for (std::size_t index = 0; index < tokens.size(); ++index)
+    {
+        const Tag tag = tokens.tag(index);
+        if (tag > Tag::ERROR_START && tag < Tag::ERROR_END)
+        {
+            INFO("error token at " << tokens.start(index) << ": "
+                                   << cora::token_display_name(tag) << " '"
+                                   << source.substr(tokens.start(index),
+                                                    tokens.end(index) -
+                                                        tokens.start(index))
+                                   << "'");
+            REQUIRE(false);
+        }
+    }
 }

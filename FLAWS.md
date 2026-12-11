@@ -7,6 +7,14 @@ CFG metadata, expanded lowering coverage, and the
 
 ## Implemented
 
+- **Flat front end.** `Lexer` is a single-pass cursor over a borrowed source
+  view; scanning a token performs no heap allocation, and token locations are
+  32-bit byte ranges. `AST` stores fixed 20-byte nodes in structure-of-arrays
+  columns with 32-bit node, token, and extra-data indices; variable-length
+  payloads live in one `extra_data` arena. `Parser` uses recursive descent for
+  declarations and statements plus Pratt/precedence climbing for expressions,
+  and stages every variable-length list in a reusable scratch stack before
+  committing it contiguously to the tree.
 - **Typed CIR.** `CIR::type_table` holds interned structural `TypeInfo`
   descriptions, and `CIR::value_info` records a type plus an `is_place` flag per
   instruction. `Verifier` checks operand and result types for arithmetic,

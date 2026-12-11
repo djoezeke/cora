@@ -112,11 +112,11 @@ namespace cora::cir
             char_literal,   ///< Character literal; `Data` is the scalar value.
             null_literal,   ///< Null literal; `Data` is unused.
 
-            add, ///< Addition of two operands.
-            sub, ///< Subtraction of two operands.
-            mul, ///< Multiplication of two operands.
-            div, ///< Division of two operands.
-            mod, ///< Remainder of two operands.
+            add,     ///< Addition of two operands.
+            sub,     ///< Subtraction of two operands.
+            mul,     ///< Multiplication of two operands.
+            div,     ///< Division of two operands.
+            mod,     ///< Remainder of two operands.
             bit_and, ///< Bitwise AND of two operands.
             bit_or,  ///< Bitwise OR of two operands.
             bit_xor, ///< Bitwise XOR of two operands.
@@ -134,28 +134,28 @@ namespace cora::cir
             not_,    ///< Logical negation of one operand.
             bit_not, ///< Bitwise complement of one operand.
 
-            function,     ///< Function definition with a body block and parameters.
-            symbol,       ///< Unresolved symbol name; `Data` is a string offset.
-            param,        ///< Function parameter binding.
-            alloca,       ///< Stack slot binding.
-            store,        ///< Store a value into a place.
-            load,         ///< Load a value from a place.
+            function,       ///< Function definition with a body block and parameters.
+            symbol,         ///< Unresolved symbol name; `Data` is a string offset.
+            param,          ///< Function parameter binding.
+            alloca,         ///< Stack slot binding.
+            store,          ///< Store a value into a place.
+            load,           ///< Load a value from a place.
             aggregate_init, ///< Aggregate literal built from element references.
-            field_access, ///< Struct field projection; `Data` holds base and ordinal.
-            index,        ///< Array/slice indexing; `Data` holds base and index refs.
-            addr_of,      ///< Address-of a place.
-            deref,        ///< Dereference a pointer place.
-            call,         ///< Call a callee with references into `extra`.
-            ret,          ///< Return from the current function.
-            block,        ///< Ordered instruction block.
-            loop,         ///< Loop block with a continue target.
-            br,           ///< Unconditional branch; `Data` is the target ref.
-            condbr,       ///< Conditional branch into `extra`.
-            symbol_ref,   ///< Resolved symbol with canonical `SymbolId`.
-            len,          ///< Length of an array or slice.
-            cast,         ///< Type conversion into `extra`.
-            struct_type,  ///< Struct type declaration.
-            invalid,      ///< Placeholder or invalid opcode.
+            field_access,   ///< Struct field projection; `Data` holds base and ordinal.
+            index,          ///< Array/slice indexing; `Data` holds base and index refs.
+            addr_of,        ///< Address-of a place.
+            deref,          ///< Dereference a pointer place.
+            call,           ///< Call a callee with references into `extra`.
+            ret,            ///< Return from the current function.
+            block,          ///< Ordered instruction block.
+            loop,           ///< Loop block with a continue target.
+            br,             ///< Unconditional branch; `Data` is the target ref.
+            condbr,         ///< Conditional branch into `extra`.
+            symbol_ref,     ///< Resolved symbol with canonical `SymbolId`.
+            len,            ///< Length of an array or slice.
+            cast,           ///< Type conversion into `extra`.
+            struct_type,    ///< Struct type declaration.
+            invalid,        ///< Placeholder or invalid opcode.
         };
 
         using Data = uint64_t; ///< Eight-byte payload matching ZIR's `Data`.
@@ -189,7 +189,7 @@ namespace cora::cir
      */
     struct PackedLazySrcLoc
     {
-        uint8_t tag = 0;    ///< `LazySrcLoc::Tag` as a byte.
+        uint8_t tag = 0;      ///< `LazySrcLoc::Tag` as a byte.
         uint32_t payload = 0; ///< Tag-specific absolute or relative offset.
     };
 #pragma pack(pop)
@@ -210,8 +210,8 @@ namespace cora::cir
      */
     struct SrcLoc
     {
-        uint32_t file_id = 0;      ///< Stable source-file identifier; 0 is invalid.
-        uint32_t byte_offset = 0;  ///< Zero-based byte offset in the file.
+        uint32_t file_id = 0;     ///< Stable source-file identifier; 0 is invalid.
+        uint32_t byte_offset = 0; ///< Zero-based byte offset in the file.
 
         /**
          * @brief Returns true when the location identifies a source file.
@@ -249,16 +249,16 @@ namespace cora::cir
          */
         enum class Tag : uint8_t
         {
-            Unneeded,          ///< No source location is associated.
-            EntireFile,        ///< The whole source file.
-            ByteAbs,           ///< Absolute byte offset.
-            TokenAbs,          ///< Absolute token index.
-            NodeAbs,           ///< Absolute AST node index.
-            ByteOffset,        ///< Byte offset relative to the declaration.
-            TokenOffset,       ///< Token offset relative to the declaration.
-            NodeOffset,        ///< AST node offset relative to the declaration.
-            NodeOffsetBinLhs,  ///< Left operand of a declaration-relative binary node.
-            NodeOffsetBinRhs,  ///< Right operand of a declaration-relative binary node.
+            Unneeded,         ///< No source location is associated.
+            EntireFile,       ///< The whole source file.
+            ByteAbs,          ///< Absolute byte offset.
+            TokenAbs,         ///< Absolute token index.
+            NodeAbs,          ///< Absolute AST node index.
+            ByteOffset,       ///< Byte offset relative to the declaration.
+            TokenOffset,      ///< Token offset relative to the declaration.
+            NodeOffset,       ///< AST node offset relative to the declaration.
+            NodeOffsetBinLhs, ///< Left operand of a declaration-relative binary node.
+            NodeOffsetBinRhs, ///< Right operand of a declaration-relative binary node.
         };
 
         Tag tag = Tag::Unneeded; ///< Interpretation of `abs`/`offset`.
@@ -395,23 +395,23 @@ namespace cora::cir
      */
     enum class TypeKind : uint8_t
     {
-        Invalid, ///< No type; index zero of the type table.
-        Error,   ///< Type produced after a prior error.
-        Void,    ///< No value.
-        Bool,    ///< Boolean value.
-        Char,    ///< Unicode scalar character.
-        Int,     ///< Signed integer.
-        UInt,    ///< Unsigned integer.
-        Float,   ///< Floating-point value.
-        String,  ///< String literal or string value.
-        Null,    ///< Null literal type.
-        Pointer, ///< Pointer to another type.
-        Array,   ///< Fixed-length array.
-        Slice,   ///< Pointer/length slice.
+        Invalid,  ///< No type; index zero of the type table.
+        Error,    ///< Type produced after a prior error.
+        Void,     ///< No value.
+        Bool,     ///< Boolean value.
+        Char,     ///< Unicode scalar character.
+        Int,      ///< Signed integer.
+        UInt,     ///< Unsigned integer.
+        Float,    ///< Floating-point value.
+        String,   ///< String literal or string value.
+        Null,     ///< Null literal type.
+        Pointer,  ///< Pointer to another type.
+        Array,    ///< Fixed-length array.
+        Slice,    ///< Pointer/length slice.
         Function, ///< Function signature.
-        Struct,  ///< Struct with named fields.
-        Enum,    ///< Enumeration type.
-        Unknown, ///< Not yet inferred; compatible with any type.
+        Struct,   ///< Struct with named fields.
+        Enum,     ///< Enumeration type.
+        Unknown,  ///< Not yet inferred; compatible with any type.
     };
 
     /**
@@ -447,12 +447,12 @@ namespace cora::cir
         TypeKind kind = TypeKind::Invalid; ///< Type classification.
         uint16_t bit_width = 0;            ///< Integer/float width in bits.
         bool is_signed = false;            ///< True for signed numeric types.
-        uint32_t element = 0;   ///< Pointer/array/slice element type index.
-        uint64_t length = 0;    ///< Array length in elements.
-        uint32_t result = 0;    ///< Function result type index.
-        std::vector<uint32_t> params; ///< Function parameter type indices.
-        std::vector<FieldInfo> fields; ///< Struct fields in declaration order.
-        std::string display;           ///< Human-readable type spelling.
+        uint32_t element = 0;              ///< Pointer/array/slice element type index.
+        uint64_t length = 0;               ///< Array length in elements.
+        uint32_t result = 0;               ///< Function result type index.
+        std::vector<uint32_t> params;      ///< Function parameter type indices.
+        std::vector<FieldInfo> fields;     ///< Struct fields in declaration order.
+        std::string display;               ///< Human-readable type spelling.
 
         /**
          * @brief Compares two type descriptions structurally.
@@ -479,7 +479,7 @@ namespace cora::cir
      */
     struct ValueInfo
     {
-        uint32_t type = 0;    ///< Index into `CIR::type_table`; 0 means unknown.
+        uint32_t type = 0;     ///< Index into `CIR::type_table`; 0 means unknown.
         bool is_place = false; ///< True when the instruction denotes a place.
     };
 
@@ -505,8 +505,8 @@ namespace cora::cir
     struct BlockInfo
     {
         TerminatorKind terminator = TerminatorKind::None; ///< Exit kind.
-        std::vector<uint32_t> arguments;  ///< Block argument value references.
-        std::vector<uint32_t> successors; ///< Successor block references.
+        std::vector<uint32_t> arguments;                  ///< Block argument value references.
+        std::vector<uint32_t> successors;                 ///< Successor block references.
     };
 
     // ===========================================================================
@@ -549,16 +549,16 @@ namespace cora::cir
         std::vector<TypeInfo> type_table; ///< Interned canonical type descriptions.
 
         // Source identity and path are shared by all instruction locations.
-        uint32_t source_file_id = 0;        ///< Stable source-file identifier.
+        uint32_t source_file_id = 0;          ///< Stable source-file identifier.
         uint32_t source_file_name_offset = 0; ///< Offset of the source path string.
 
         // ---- construction ----------------------------------------------------
-        CIR(); ///< Creates an empty CIR with the invalid type at index zero.
-        CIR(const CIR &) = default; ///< Copies every section.
-        CIR &operator=(const CIR &) = default; ///< Deep-copies every section.
-        CIR(CIR &&) noexcept = default; ///< Transfers storage without copying.
+        CIR();                                     ///< Creates an empty CIR with the invalid type at index zero.
+        CIR(const CIR &) = default;                ///< Copies every section.
+        CIR &operator=(const CIR &) = default;     ///< Deep-copies every section.
+        CIR(CIR &&) noexcept = default;            ///< Transfers storage without copying.
         CIR &operator=(CIR &&) noexcept = default; ///< Transfers storage without copying.
-        ~CIR() = default; ///< Releases all owned sections.
+        ~CIR() = default;                          ///< Releases all owned sections.
 
         // ---- instruction emission -------------------------------------------
         /**
@@ -914,17 +914,17 @@ namespace cora::cir
         std::optional<LazySrcLoc> get_src(uint32_t instruction_index) const;
 
     private:
-        std::span<const std::byte> bytes_; ///< Borrowed serialized image.
-        uint32_t instruction_count_ = 0;   ///< Number of instruction records.
-        uint32_t extra_count_ = 0;         ///< Number of extra payload words.
-        uint32_t string_bytes_count_ = 0;  ///< Number of string-pool bytes.
-        uint32_t source_file_id_ = 0;      ///< Source-file identifier from header.
+        std::span<const std::byte> bytes_;     ///< Borrowed serialized image.
+        uint32_t instruction_count_ = 0;       ///< Number of instruction records.
+        uint32_t extra_count_ = 0;             ///< Number of extra payload words.
+        uint32_t string_bytes_count_ = 0;      ///< Number of string-pool bytes.
+        uint32_t source_file_id_ = 0;          ///< Source-file identifier from header.
         uint32_t source_file_name_offset_ = 0; ///< Source path string offset.
-        size_t instructions_offset_ = 0;   ///< Byte offset of instruction records.
-        size_t extra_offset_ = 0;          ///< Byte offset of extra words.
-        size_t strings_offset_ = 0;        ///< Byte offset of string bytes.
-        size_t source_locations_offset_ = 0; ///< Byte offset of location records.
-        bool has_type_info_ = false;       ///< True when typed metadata follows.
+        size_t instructions_offset_ = 0;       ///< Byte offset of instruction records.
+        size_t extra_offset_ = 0;              ///< Byte offset of extra words.
+        size_t strings_offset_ = 0;            ///< Byte offset of string bytes.
+        size_t source_locations_offset_ = 0;   ///< Byte offset of location records.
+        bool has_type_info_ = false;           ///< True when typed metadata follows.
     };
 
 } // namespace cora::cir
