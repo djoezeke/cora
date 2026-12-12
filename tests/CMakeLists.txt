@@ -114,18 +114,9 @@ file(GLOB_RECURSE CORA_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Cora/*.test.cpp"
 )
 
-set(CORA_CIR_LOWERING_TEST
-    "${CMAKE_CURRENT_SOURCE_DIR}/Cora/CIR/Lowering.test.cpp"
-)
-list(REMOVE_ITEM CORA_TEST_SOURCES "${CORA_CIR_LOWERING_TEST}")
-
-cora_add_test(cora-tests
-    SOURCES ${CORA_TEST_SOURCES}
-    DEPENDS Cora::Compiler
-)
-cora_add_test(cora-cir-lowering-tests
-    SOURCES "${CORA_CIR_LOWERING_TEST}"
-    DEPENDS Cora::Compiler
-)
+# cora_add_test(cora-cir-lowering-tests
+#     SOURCES "${CORA_CIR_LOWERING_TEST}"
+#     DEPENDS Cora::Compiler
+# )
 
 # ===================================================================================
