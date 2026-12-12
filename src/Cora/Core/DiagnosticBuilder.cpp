@@ -9,7 +9,6 @@
  */
 
 #include <Cora/Core/DiagnosticBuilder.h>
-
 #include <Cora/Core/DiagnosticEngine.h>
 
 #include <utility>

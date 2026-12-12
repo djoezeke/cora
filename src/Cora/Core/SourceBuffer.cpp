@@ -8,7 +8,7 @@
  * embedded-NUL policy stays in this file either way.
  */
 
-#include <Cora/Support/SourceBuffer.h>
+#include <Cora/Core/SourceBuffer.h>
 
 #include <cstring>
 #include <fstream>

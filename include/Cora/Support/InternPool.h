@@ -11,7 +11,7 @@
 #ifndef CORA_SUPPORT_INTERNPOOL_H
 #define CORA_SUPPORT_INTERNPOOL_H
 
-#include <Cora/Support/SourceLocation.h>
+#include <Cora/Core/SourceLocation.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -26,16 +26,16 @@
 namespace cora::support
 {
 
-    using StringId = std::uint32_t; ///< Interned string reference.
+    using StringId = std::uint32_t;                  ///< Interned string reference.
     inline constexpr StringId INVALID_STRING_ID = 0; ///< Sentinel for "no string".
 
-    using SymbolId = std::uint32_t; ///< Interned symbol reference.
+    using SymbolId = std::uint32_t;                  ///< Interned symbol reference.
     inline constexpr SymbolId INVALID_SYMBOL_ID = 0; ///< Sentinel for "no symbol".
 
-    using TypeId = std::uint32_t; ///< Interned canonical type reference.
+    using TypeId = std::uint32_t;                ///< Interned canonical type reference.
     inline constexpr TypeId INVALID_TYPE_ID = 0; ///< Sentinel for "no type".
 
-    using ValueId = std::uint32_t; ///< Interned comptime value reference.
+    using ValueId = std::uint32_t;                 ///< Interned comptime value reference.
     inline constexpr ValueId INVALID_VALUE_ID = 0; ///< Sentinel for "no value".
 
     // -----------------------------------------------------------------------
@@ -74,14 +74,14 @@ namespace cora::support
      */
     struct TypeKey
     {
-        TypeTag tag = TypeTag::Invalid; ///< Structural classification.
-        TypeId element = INVALID_TYPE_ID; ///< Pointee/element type.
+        TypeTag tag = TypeTag::Invalid;       ///< Structural classification.
+        TypeId element = INVALID_TYPE_ID;     ///< Pointee/element type.
         TypeId return_type = INVALID_TYPE_ID; ///< Function result type.
-        std::uint64_t length = 0; ///< Array length.
-        std::uint16_t bit_width = 0; ///< Integer/float width in bits.
-        bool is_signed = false; ///< Signedness for integer types.
-        StringId name = INVALID_STRING_ID; ///< Nominal name for structs/enums.
-        std::vector<TypeId> params; ///< Function parameter types.
+        std::uint64_t length = 0;             ///< Array length.
+        std::uint16_t bit_width = 0;          ///< Integer/float width in bits.
+        bool is_signed = false;               ///< Signedness for integer types.
+        StringId name = INVALID_STRING_ID;    ///< Nominal name for structs/enums.
+        std::vector<TypeId> params;           ///< Function parameter types.
 
         /**
          * @brief Compares every structural field.
@@ -118,8 +118,8 @@ namespace cora::support
     struct StructField
     {
         StringId name = INVALID_STRING_ID; ///< Interned field name.
-        TypeId type = INVALID_TYPE_ID; ///< Field type.
-        std::uint32_t offset = 0; ///< Byte offset within the struct.
+        TypeId type = INVALID_TYPE_ID;     ///< Field type.
+        std::uint32_t offset = 0;          ///< Byte offset within the struct.
     };
 
     /**
@@ -127,8 +127,8 @@ namespace cora::support
      */
     struct InternedType
     {
-        TypeKey key; ///< Structural identity.
-        std::string display; ///< Cached human-readable spelling.
+        TypeKey key;                     ///< Structural identity.
+        std::string display;             ///< Cached human-readable spelling.
         std::vector<StructField> fields; ///< Struct fields; empty otherwise.
     };
 
@@ -156,11 +156,11 @@ namespace cora::support
      */
     struct ValueKey
     {
-        ValueTag tag = ValueTag::Invalid; ///< Value classification.
-        TypeId type = INVALID_TYPE_ID; ///< Value type, when known.
-        std::uint64_t bits = 0; ///< Scalar payload (integer, float, bool, char).
+        ValueTag tag = ValueTag::Invalid;    ///< Value classification.
+        TypeId type = INVALID_TYPE_ID;       ///< Value type, when known.
+        std::uint64_t bits = 0;              ///< Scalar payload (integer, float, bool, char).
         StringId string = INVALID_STRING_ID; ///< String payload.
-        std::vector<ValueId> elements; ///< Aggregate element values.
+        std::vector<ValueId> elements;       ///< Aggregate element values.
 
         /**
          * @brief Compares every value field.
@@ -217,10 +217,10 @@ namespace cora::support
      */
     struct DependencyEdge
     {
-        core::FileID from = core::INVALID_FILE_ID; ///< Dependent file.
-        core::FileID to = core::INVALID_FILE_ID; ///< Dependency target.
+        core::FileID from = core::INVALID_FILE_ID;    ///< Dependent file.
+        core::FileID to = core::INVALID_FILE_ID;      ///< Dependency target.
         DependencyKind kind = DependencyKind::Import; ///< Dependency reason.
-        StringId label = INVALID_STRING_ID; ///< Optional referenced name.
+        StringId label = INVALID_STRING_ID;           ///< Optional referenced name.
 
         /**
          * @brief Compares every edge field.
@@ -240,14 +240,14 @@ namespace cora::support
      */
     struct InternStats
     {
-        std::size_t strings = 0; ///< Unique strings stored.
-        std::size_t string_bytes = 0; ///< Total bytes owned by the string store.
-        std::size_t string_hits = 0; ///< Successful string dedup lookups.
-        std::size_t symbols = 0; ///< Unique symbols stored.
-        std::size_t types = 0; ///< Unique types stored.
-        std::size_t type_hits = 0; ///< Successful type dedup lookups.
-        std::size_t values = 0; ///< Unique comptime values stored.
-        std::size_t value_hits = 0; ///< Successful value dedup lookups.
+        std::size_t strings = 0;          ///< Unique strings stored.
+        std::size_t string_bytes = 0;     ///< Total bytes owned by the string store.
+        std::size_t string_hits = 0;      ///< Successful string dedup lookups.
+        std::size_t symbols = 0;          ///< Unique symbols stored.
+        std::size_t types = 0;            ///< Unique types stored.
+        std::size_t type_hits = 0;        ///< Successful type dedup lookups.
+        std::size_t values = 0;           ///< Unique comptime values stored.
+        std::size_t value_hits = 0;       ///< Successful value dedup lookups.
         std::size_t dependency_edges = 0; ///< Edges in the dependency graph.
     };
 
@@ -270,10 +270,10 @@ namespace cora::support
     public:
         /// @brief Creates an empty pool with an interned empty string at ID 0.
         InternPool();
-        InternPool(const InternPool &) = delete; ///< Owns stable deques; not copyable.
+        InternPool(const InternPool &) = delete;            ///< Owns stable deques; not copyable.
         InternPool &operator=(const InternPool &) = delete; ///< Owns stable deques; not copyable.
-        InternPool(InternPool &&) = delete; ///< Owns stable deques; not movable.
-        InternPool &operator=(InternPool &&) = delete; ///< Owns stable deques; not movable.
+        InternPool(InternPool &&) = delete;                 ///< Owns stable deques; not movable.
+        InternPool &operator=(InternPool &&) = delete;      ///< Owns stable deques; not movable.
         /// @brief Releases all interned storage.
         ~InternPool() = default;
 
@@ -617,23 +617,23 @@ namespace cora::support
     private:
         mutable std::mutex mutex_; ///< Guards every field below.
 
-        std::deque<std::string> strings_; ///< Stable string storage.
+        std::deque<std::string> strings_;                      ///< Stable string storage.
         std::unordered_map<std::string, StringId> string_ids_; ///< Dedup index.
 
-        std::deque<std::string> symbols_; ///< Stable symbol storage.
+        std::deque<std::string> symbols_;                      ///< Stable symbol storage.
         std::unordered_map<std::string, SymbolId> symbol_ids_; ///< Symbol dedup index.
 
-        std::deque<InternedType> types_; ///< Stable type storage.
+        std::deque<InternedType> types_;                            ///< Stable type storage.
         std::unordered_map<TypeKey, TypeId, TypeKeyHash> type_ids_; ///< Type dedup index.
 
-        std::deque<InternedValue> values_; ///< Stable value storage.
+        std::deque<InternedValue> values_;                              ///< Stable value storage.
         std::unordered_map<ValueKey, ValueId, ValueKeyHash> value_ids_; ///< Value dedup index.
 
         std::vector<DependencyEdge> edges_; ///< File-level dependency edges.
 
         std::size_t string_hits_ = 0; ///< Successful string dedup lookups.
-        std::size_t type_hits_ = 0; ///< Successful type dedup lookups.
-        std::size_t value_hits_ = 0; ///< Successful value dedup lookups.
+        std::size_t type_hits_ = 0;   ///< Successful type dedup lookups.
+        std::size_t value_hits_ = 0;  ///< Successful value dedup lookups.
     };
 
 } // namespace cora::support
