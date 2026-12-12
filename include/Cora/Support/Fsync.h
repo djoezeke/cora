@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -61,6 +62,16 @@ namespace cora::support
                             std::span<const std::uint8_t> data);
 
     /**
+     * @brief Flushes an existing regular file to durable storage.
+     *
+     * On POSIX this opens the file read-only and calls `fsync()`. On Windows
+     * this opens the file for writing and calls `FlushFileBuffers()`.
+     *
+     * @throws CacheError if the file cannot be opened or flushed.
+     */
+    void fsync_file(const std::filesystem::path &path);
+
+    /**
      * @brief Atomically and durably renames `staged` to `final_path`.
      *
      * Creates `final_path.parent_path()` if missing, performs an atomic rename
@@ -75,4 +86,31 @@ namespace cora::support
      */
     [[nodiscard]] std::vector<std::uint8_t>
     read_file_bytes(const std::filesystem::path &path);
+
+    /**
+     * @brief Streams a regular file in bounded chunks.
+     *
+     * The callback receives a view into a reusable internal buffer; the view is
+     * valid only for the duration of the callback. This keeps memory use
+     * independent of the file size.
+     *
+     * @throws CacheError if the file cannot be opened or read, or if `path`
+     *         names something other than a regular file.
+     */
+    using FileChunkConsumer =
+        std::function<void(std::span<const std::uint8_t> chunk)>;
+
+    void read_file_chunks(const std::filesystem::path &path,
+                          const FileChunkConsumer &consumer);
+
+    /// @brief Compatibility aliases using the specification's spelling.
+    inline void fsyncDir(const std::filesystem::path &dir)
+    {
+        fsync_dir(dir);
+    }
+
+    inline void fsyncFile(const std::filesystem::path &path)
+    {
+        fsync_file(path);
+    }
 } // namespace cora::support

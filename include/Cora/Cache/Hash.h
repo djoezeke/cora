@@ -21,10 +21,54 @@ namespace cora::cache
         static constexpr std::size_t SIZE = 32;
         std::array<std::uint8_t, SIZE> bytes{};
 
+        /// @brief Returns the all-zero digest.
+        [[nodiscard]] static constexpr Hash zero() noexcept
+        {
+            return Hash{};
+        }
+
         [[nodiscard]] bool is_zero() const noexcept;
+
+        /// @brief Alias for `is_zero` using the specification's spelling.
+        [[nodiscard]] bool isZero() const noexcept
+        {
+            return is_zero();
+        }
+
         [[nodiscard]] std::string to_hex() const;
+
+        /// @brief Alias for `to_hex` using the specification's spelling.
+        [[nodiscard]] std::string toHex() const
+        {
+            return to_hex();
+        }
+
         [[nodiscard]] static std::optional<Hash>
         from_hex(std::string_view hex) noexcept;
+
+        /// @brief Alias for `from_hex` using the specification's spelling.
+        [[nodiscard]] static std::optional<Hash>
+        fromHex(std::string_view hex) noexcept
+        {
+            return from_hex(hex);
+        }
+
+        /// @brief Returns the raw digest bytes.
+        [[nodiscard]] const std::uint8_t *data() const noexcept
+        {
+            return bytes.data();
+        }
+
+        [[nodiscard]] std::uint8_t *data() noexcept
+        {
+            return bytes.data();
+        }
+
+        /// @brief Returns the number of raw digest bytes (32).
+        [[nodiscard]] static constexpr std::size_t size() noexcept
+        {
+            return SIZE;
+        }
 
         auto operator<=>(const Hash &) const = default;
     };
@@ -43,6 +87,8 @@ namespace cora::cache
 
         void reset();
         void update(std::span<const std::uint8_t> data);
+        void update(std::span<const std::byte> data);
+        void update(const void *data, std::size_t size);
         void update(std::string_view text);
         void update_u8(std::uint8_t value);
         void update_u16(std::uint16_t value);
@@ -51,6 +97,37 @@ namespace cora::cache
         /// @brief Feeds `u32(text.size())` followed by raw bytes.
         void update_str(std::string_view text);
         void update_hash(const Hash &hash);
+
+        /// @brief Compatibility aliases using the specification's spelling.
+        void updateU8(std::uint8_t value)
+        {
+            update_u8(value);
+        }
+
+        void updateU16(std::uint16_t value)
+        {
+            update_u16(value);
+        }
+
+        void updateU32(std::uint32_t value)
+        {
+            update_u32(value);
+        }
+
+        void updateU64(std::uint64_t value)
+        {
+            update_u64(value);
+        }
+
+        void updateStr(std::string_view text)
+        {
+            update_str(text);
+        }
+
+        void updateHash(const Hash &hash)
+        {
+            update_hash(hash);
+        }
 
         [[nodiscard]] Hash finalize() const;
 

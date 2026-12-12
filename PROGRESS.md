@@ -14,6 +14,24 @@ Tracking the phases from `CACHE.md` §8.
 - [x] Build is warning-free under `-Wall -Wextra -Werror`.
 - [x] `ctest --test-dir build --output-on-failure` passes.
 
+## Phase 1 — Hash primitives
+
+- [x] `Hash` wraps a 32-byte BLAKE3 digest with zero/hex/comparison support
+      and a `std::hash` specialization.
+- [x] Streaming `Hasher` supports unkeyed and domain-separated modes,
+      little-endian integer updates, and length-prefixed strings.
+- [x] `hash_file` hashes regular files with bounded streaming reads.
+- [x] `HashCache` keeps an in-memory table plus per-file hints
+      (`h/<path_blake3>.hint`) validated by `(mtime, inode, size)`.
+- [x] Hint commits go through `t/`, a durable rename, and a directory fsync.
+- [x] `Fsync` provides durable file writes, file sync, atomic renames,
+      directory sync, and hook instrumentation for tests.
+- [x] Catch2 tests cover official BLAKE3 vectors, streaming equivalence,
+      endianness, domain separation, cache invalidation, concurrent hint
+      writes, durable hint commits, and fsync error paths.
+- [x] Build is warning-free under `-Wall -Wextra -Werror`.
+- [x] `ctest --test-dir build --output-on-failure` passes.
+
 ## Current frontend focus
 
 - [x] The frontend accepts the syntax in `examples/calc.cora` and
@@ -26,7 +44,7 @@ Tracking the phases from `CACHE.md` §8.
 
 ## Remaining phases
 
-- [ ] Phase 1 — Hash primitives
+- [x] Phase 1 — Hash primitives
 - [ ] Phase 2 — Manifest format
 - [ ] Phase 3 — CasStore (durable, promotable)
 - [ ] Phase 4 — CIR format

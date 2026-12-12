@@ -2,7 +2,6 @@
 #include <Cora/Support/Fsync.h>
 
 #include <blake3.h>
-
 #include <cstring>
 
 namespace cora::cache
@@ -116,6 +115,23 @@ namespace cora::cache
         }
     }
 
+    void Hasher::update(std::span<const std::byte> data)
+    {
+        if (!data.empty())
+        {
+            blake3_hasher_update(as_hasher(state_.data()), data.data(),
+                                 data.size());
+        }
+    }
+
+    void Hasher::update(const void *data, std::size_t size)
+    {
+        if (size != 0)
+        {
+            blake3_hasher_update(as_hasher(state_.data()), data, size);
+        }
+    }
+
     void Hasher::update(std::string_view text)
     {
         if (!text.empty())
@@ -197,9 +213,11 @@ namespace cora::cache
     {
         try
         {
-            const std::vector<std::uint8_t> bytes =
-                support::read_file_bytes(path);
-            return hash_bytes(bytes);
+            Hasher hasher;
+            support::read_file_chunks(
+                path, [&hasher](std::span<const std::uint8_t> chunk)
+                { hasher.update(chunk); });
+            return hasher.finalize();
         }
         catch (const support::CacheError &)
         {

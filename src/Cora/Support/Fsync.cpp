@@ -1,5 +1,6 @@
 #include <Cora/Support/Fsync.h>
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -89,10 +91,6 @@ namespace cora::support
 #ifdef _WIN32
         (void)dir;
 #else
-        if (dir.empty())
-        {
-            return;
-        }
         int flags = O_RDONLY;
 #ifdef O_DIRECTORY
         flags |= O_DIRECTORY;
@@ -200,6 +198,12 @@ namespace cora::support
                 throw CacheError("failed to write file '" + path.string() +
                                  "': " + std::strerror(err));
             }
+            if (n == 0)
+            {
+                ::close(fd);
+                throw CacheError("short write on file '" + path.string() +
+                                 "'");
+            }
             offset += static_cast<std::size_t>(n);
         }
 
@@ -284,11 +288,91 @@ namespace cora::support
         g_rename_calls.fetch_add(1, std::memory_order_relaxed);
         record_event("rename");
 #endif
-        fsync_dir(parent);
+        if (!parent.empty())
+        {
+            fsync_dir(parent);
+        }
     }
 
-    std::vector<std::uint8_t> read_file_bytes(const std::filesystem::path &path)
+    void fsync_file(const std::filesystem::path &path)
     {
+#ifdef _WIN32
+        const std::wstring wpath = path.wstring();
+        HANDLE handle = CreateFileW(
+            wpath.c_str(), GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+        {
+            throw CacheError("failed to open file for sync '" + path.string() +
+                             "': " + format_win_error(GetLastError()));
+        }
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(handle, &info))
+        {
+            const DWORD err = GetLastError();
+            CloseHandle(handle);
+            throw CacheError("failed to query file information for '" +
+                             path.string() + "': " + format_win_error(err));
+        }
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+        {
+            CloseHandle(handle);
+            throw CacheError("not a regular file: '" + path.string() + "'");
+        }
+        if (!FlushFileBuffers(handle))
+        {
+            const DWORD err = GetLastError();
+            CloseHandle(handle);
+            throw CacheError("FlushFileBuffers failed for '" + path.string() +
+                             "': " + format_win_error(err));
+        }
+        CloseHandle(handle);
+#else
+        const int fd = ::open(path.c_str(), O_RDONLY);
+        if (fd < 0)
+        {
+            throw CacheError("failed to open file for sync '" + path.string() +
+                             "': " + std::strerror(errno));
+        }
+        struct stat st{};
+        if (::fstat(fd, &st) != 0)
+        {
+            const int err = errno;
+            ::close(fd);
+            throw CacheError("failed to query file information for '" +
+                             path.string() + "': " + std::strerror(err));
+        }
+        if (!S_ISREG(st.st_mode))
+        {
+            ::close(fd);
+            throw CacheError("not a regular file: '" + path.string() + "'");
+        }
+        int res = 0;
+        do
+        {
+            res = ::fsync(fd);
+        } while (res < 0 && errno == EINTR);
+        const int saved_errno = errno;
+        ::close(fd);
+        if (res < 0)
+        {
+            throw CacheError("fsync failed for '" + path.string() +
+                             "': " + std::strerror(saved_errno));
+        }
+#endif
+        g_file_sync_calls.fetch_add(1, std::memory_order_relaxed);
+        record_event("file_sync");
+    }
+
+    void read_file_chunks(const std::filesystem::path &path,
+                          const FileChunkConsumer &consumer)
+    {
+        if (!consumer)
+        {
+            throw CacheError("read_file_chunks: empty consumer");
+        }
+
 #ifdef _WIN32
         const std::wstring wpath = path.wstring();
         HANDLE handle = CreateFileW(
@@ -300,37 +384,49 @@ namespace cora::support
             throw CacheError("failed to open file '" + path.string() +
                              "': " + format_win_error(GetLastError()));
         }
-        LARGE_INTEGER size{};
-        if (!GetFileSizeEx(handle, &size) || size.QuadPart < 0)
+
+        struct HandleGuard
         {
-            const DWORD err = GetLastError();
-            CloseHandle(handle);
-            throw CacheError("failed to query size of '" + path.string() +
-                             "': " + format_win_error(err));
-        }
-        std::vector<std::uint8_t> out(static_cast<std::size_t>(size.QuadPart));
-        std::size_t offset = 0;
-        while (offset < out.size())
-        {
-            const DWORD chunk = static_cast<DWORD>(
-                std::min<std::size_t>(out.size() - offset, 0x40000000ULL));
-            DWORD read_bytes = 0;
-            if (!ReadFile(handle, out.data() + offset, chunk, &read_bytes, nullptr))
+            HANDLE value;
+            ~HandleGuard()
             {
-                const DWORD err = GetLastError();
-                CloseHandle(handle);
+                if (value != INVALID_HANDLE_VALUE)
+                {
+                    CloseHandle(value);
+                }
+            }
+        } guard{handle};
+
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(handle, &info))
+        {
+            throw CacheError("failed to query file information for '" +
+                             path.string() + "': " +
+                             format_win_error(GetLastError()));
+        }
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+        {
+            throw CacheError("not a regular file: '" + path.string() + "'");
+        }
+
+        std::array<std::uint8_t, 65536> buffer{};
+        for (;;)
+        {
+            DWORD read_bytes = 0;
+            if (!ReadFile(handle, buffer.data(),
+                          static_cast<DWORD>(buffer.size()), &read_bytes,
+                          nullptr))
+            {
                 throw CacheError("failed to read file '" + path.string() +
-                                 "': " + format_win_error(err));
+                                 "': " + format_win_error(GetLastError()));
             }
             if (read_bytes == 0)
             {
                 break;
             }
-            offset += read_bytes;
+            consumer(std::span<const std::uint8_t>(
+                buffer.data(), static_cast<std::size_t>(read_bytes)));
         }
-        CloseHandle(handle);
-        out.resize(offset);
-        return out;
 #else
         const int fd = ::open(path.c_str(), O_RDONLY);
         if (fd < 0)
@@ -338,30 +434,59 @@ namespace cora::support
             throw CacheError("failed to open file '" + path.string() +
                              "': " + std::strerror(errno));
         }
-        std::vector<std::uint8_t> out;
-        std::uint8_t buf[65536];
+
+        struct FdGuard
+        {
+            int value;
+            ~FdGuard()
+            {
+                if (value >= 0)
+                {
+                    ::close(value);
+                }
+            }
+        } guard{fd};
+
+        struct stat st{};
+        if (::fstat(fd, &st) != 0)
+        {
+            throw CacheError("failed to query file information for '" +
+                             path.string() + "': " + std::strerror(errno));
+        }
+        if (!S_ISREG(st.st_mode))
+        {
+            throw CacheError("not a regular file: '" + path.string() + "'");
+        }
+
+        std::array<std::uint8_t, 65536> buffer{};
         for (;;)
         {
-            const ssize_t n = ::read(fd, buf, sizeof(buf));
+            const ssize_t n = ::read(fd, buffer.data(), buffer.size());
             if (n < 0)
             {
                 if (errno == EINTR)
                 {
                     continue;
                 }
-                const int err = errno;
-                ::close(fd);
                 throw CacheError("failed to read file '" + path.string() +
-                                 "': " + std::strerror(err));
+                                 "': " + std::strerror(errno));
             }
             if (n == 0)
             {
                 break;
             }
-            out.insert(out.end(), buf, buf + n);
+            consumer(std::span<const std::uint8_t>(
+                buffer.data(), static_cast<std::size_t>(n)));
         }
-        ::close(fd);
-        return out;
 #endif
+    }
+
+    std::vector<std::uint8_t> read_file_bytes(const std::filesystem::path &path)
+    {
+        std::vector<std::uint8_t> out;
+        read_file_chunks(
+            path, [&out](std::span<const std::uint8_t> chunk)
+            { out.insert(out.end(), chunk.begin(), chunk.end()); });
+        return out;
     }
 } // namespace cora::support
