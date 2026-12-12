@@ -8,8 +8,53 @@
 
 #include <Cora/Lexer/TokenNames.h>
 
+#include <string>
+
 namespace cora
 {
+
+    std::ostream &operator<<(std::ostream &os, Token::Tag tag) noexcept
+    {
+        switch (tag)
+        {
+#define F(e, n)         \
+    case Token::Tag::e: \
+        return os << std::string(n);
+
+            TOKENS_MISC
+            TOKENS_KEYWORDS
+            TOKENS_PUNCT
+            ERROR_TOKENS
+#undef F
+
+        case Token::Tag::KEYWORD_START:
+            return os << std::string("KEYWORD_START");
+        case Token::Tag::KEYWORD_END:
+            return os << std::string("KEYWORD_END");
+        case Token::Tag::PUNCT_START:
+            return os << std::string("PUNCT_START");
+        case Token::Tag::PUNCT_END:
+            return os << std::string("PUNCT_END");
+        case Token::Tag::ERROR_START:
+            return os << std::string("ERROR_START");
+        case Token::Tag::ERROR_END:
+            return os << std::string("ERROR_END");
+        case Token::Tag::TOKEN_COUNT:
+            return os << std::string("TOKEN_COUNT");
+        }
+
+        return os << std::string("TOKEN_UNKNOWN");
+    }
+
+    std::ostream &operator<<(std::ostream &os, const Token::Loc &loc) noexcept
+    {
+        return os << std::string("[" + std::to_string(loc.start) + ", " + std::to_string(loc.end) + ")");
+    }
+
+    std::ostream &operator<<(std::ostream &os, const Token &token) noexcept
+    {
+        return os << token.tag << std::string(" ") << token.loc;
+    }
 
     Token::Tag Token::getKeyword(std::string_view text) noexcept
     {
@@ -83,68 +128,6 @@ namespace cora
             break;
         }
         return Tag::T_IDENT;
-    }
-
-    const char *token_tag_name(Token::Tag tag) noexcept
-    {
-        switch (tag)
-        {
-#define F(e, n)         \
-    case Token::Tag::e: \
-        return #e;
-            TOKENS_MISC
-            TOKENS_KEYWORDS
-            TOKENS_PUNCT
-            ERROR_TOKENS
-#undef F
-
-        case Token::Tag::KEYWORD_START:
-            return "KEYWORD_START";
-        case Token::Tag::KEYWORD_END:
-            return "KEYWORD_END";
-        case Token::Tag::PUNCT_START:
-            return "PUNCT_START";
-        case Token::Tag::PUNCT_END:
-            return "PUNCT_END";
-        case Token::Tag::ERROR_START:
-            return "ERROR_START";
-        case Token::Tag::ERROR_END:
-            return "ERROR_END";
-        case Token::Tag::TOKEN_COUNT:
-            return "TOKEN_COUNT";
-        }
-        return "TOKEN_UNKNOWN";
-    }
-
-    const char *token_display_name(Token::Tag tag) noexcept
-    {
-        switch (tag)
-        {
-#define F(e, n)         \
-    case Token::Tag::e: \
-        return n;
-            TOKENS_MISC
-            TOKENS_KEYWORDS
-            TOKENS_PUNCT
-            ERROR_TOKENS
-#undef F
-
-        case Token::Tag::KEYWORD_START:
-            return "keyword start";
-        case Token::Tag::KEYWORD_END:
-            return "keyword end";
-        case Token::Tag::PUNCT_START:
-            return "punctuation start";
-        case Token::Tag::PUNCT_END:
-            return "punctuation end";
-        case Token::Tag::ERROR_START:
-            return "error token start";
-        case Token::Tag::ERROR_END:
-            return "error token end";
-        case Token::Tag::TOKEN_COUNT:
-            return "token count";
-        }
-        return "unknown token";
     }
 
 } // namespace cora

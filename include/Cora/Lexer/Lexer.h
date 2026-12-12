@@ -44,7 +44,7 @@ namespace cora::lexer
          * @param[in] config Lexer policy.
          */
         explicit Lexer(std::string_view source, Config config = {}) noexcept
-            : m_source(source), m_config(config)
+            : m_source(source), m_config(config), m_pos(0)
         {
         }
 
@@ -69,7 +69,7 @@ namespace cora::lexer
         /**
          * @brief Rewinds the scanner to the first byte.
          *
-         * The source view and configuration are retained.
+         * @note The source view and configuration are retained.
          */
         void reset() noexcept
         {
@@ -78,8 +78,10 @@ namespace cora::lexer
 
         /// @brief Returns the byte offset of the next unscanned character.
         [[nodiscard]] std::size_t position() const noexcept { return m_pos; }
+
         /// @brief Returns the borrowed source buffer.
         [[nodiscard]] std::string_view source() const noexcept { return m_source; }
+
         /// @brief Returns the active lexer policy.
         [[nodiscard]] Config config() const noexcept { return m_config; }
 
@@ -90,6 +92,7 @@ namespace cora::lexer
          * @return Scanned token.
          */
         [[nodiscard]] Token scanToken() noexcept;
+
         /**
          * @brief Builds a token from `start` through the current cursor.
          *
@@ -98,6 +101,7 @@ namespace cora::lexer
          * @return Token with a half-open source range.
          */
         [[nodiscard]] Token makeToken(Token::Tag tag, std::size_t start) const noexcept;
+
         /**
          * @brief Skips whitespace and comments.
          *
@@ -106,6 +110,7 @@ namespace cora::lexer
          * @return True when a documentation comment was collected.
          */
         [[nodiscard]] bool skipTrivia(Token &documentation) noexcept;
+
         /**
          * @brief Scans a string or character literal.
          *
@@ -114,6 +119,7 @@ namespace cora::lexer
          * @return Literal or error token.
          */
         [[nodiscard]] Token scanString(char quote, std::size_t start) noexcept;
+
         /**
          * @brief Scans a numeric literal.
          *
@@ -121,6 +127,7 @@ namespace cora::lexer
          * @return Numeric literal or error token.
          */
         [[nodiscard]] Token scanNumber(std::size_t start) noexcept;
+
         /**
          * @brief Scans an identifier or keyword.
          *
@@ -129,9 +136,10 @@ namespace cora::lexer
          */
         [[nodiscard]] Token scanIdentifier(std::size_t start) noexcept;
 
+    private:
         std::string_view m_source; ///< Borrowed source buffer.
         Config m_config;           ///< Lexer policy.
-        std::size_t m_pos = 0;     ///< Current byte offset.
+        std::size_t m_pos;         ///< Current byte offset.
     };
 
 } // namespace cora::lexer

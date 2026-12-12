@@ -14,6 +14,7 @@
 
 #include <Cora/AST/AST.h>
 #include <Cora/Core/DiagnosticCodes.h>
+#include <Cora/Lexer/Token.h>
 #include <Cora/Parser/Config.h>
 
 #include <cstddef>
@@ -188,13 +189,30 @@ namespace cora::parser
         explicit Parser(ast::AST &ast, Config config = {});
 
         /**
+         * @brief Creates a parser over `stream` and an empty AST.
+         *
+         * @param[in] stream Token stream to parse.
+         * @param[in] config Parser policy.
+         */
+        explicit Parser(lexer::TokenStream &stream, Config config = {})
+            tokens(stream),
+            m_config(config), m_cursor(0) {
+            };
+
+        explicit Parser(std::string_view source, Config config = {}) noexcept
+        {
+        }
+
+        /**
          * @brief Parses the full token stream into `ast`.
          *
          * @return Const reference to the populated tree.
          */
         [[nodiscard]] const ast::AST &parse();
+
         /// @brief Returns the destination tree.
         [[nodiscard]] ast::AST &ast() noexcept { return m_ast; }
+
         /// @brief Returns the destination tree.
         [[nodiscard]] const ast::AST &ast() const noexcept { return m_ast; }
 
@@ -703,6 +721,18 @@ namespace cora::parser
         std::size_t m_limit = 0;                       ///< Error limit threshold.
         bool m_emitting = true;                        ///< False after the error limit is reached.
         std::vector<ast::Node::NIndex> m_list_scratch; ///< Reusable stack for list construction.
+
+        const lexer::TokenStream &tokens;
+        TokenIndex cursor_ = 0;
+        std::vector<AstNode> nodes_;
+        std::vector<uint32_t> extra_data_;
+        std::vector<Diagnostic> diagnostics_;
+
+        // Cursor & Lookahead Helpers
+        TokenTag peek(uint32_t offset = 0) const noexcept;
+        TokenIndex advance() noexcept { return cursor_++; }
+        bool match(TokenTag expected) noexcept;
+        TokenIndex expect(TokenTag expected, const char *err_msg);
     };
 
     /**

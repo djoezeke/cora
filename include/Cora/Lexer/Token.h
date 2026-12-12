@@ -213,7 +213,7 @@ namespace cora
      */
     struct Token final
     {
-        using TIndex = std::uint32_t; ///< Token index into a token list.
+        using Index = std::uint32_t; ///< Token index into a token list.
 
     public:
         /**
@@ -275,6 +275,64 @@ namespace cora
         Tag tag = Tag::T_EOF; ///< Lexical category.
         Loc loc{0, 0};        ///< Source byte range.
     };
+
+    /**
+     * @brief Returns the canonical token tag name for diagnostics.
+     *
+     * The returned string is a stable identifier for the tag, and is not
+     * intended to be user-facing. For example, `T_IDENT` is the name of the
+     * identifier token tag.
+     *
+     * @param[in] tag Token tag.
+     * @return Tag name string.
+     */
+    std::ostream &operator<<(std::ostream &os, Token::Tag tag) noexcept;
+
+    /**
+     * @brief Returns a human-readable token tag name for diagnostics.
+     *
+     * The returned string is intended to be user-facing. For example, the
+     * identifier token tag is displayed as `identifier`.
+     *
+     * @param[in] tag Token tag.
+     * @return Tag display string.
+     */
+    std::ostream &operator<<(std::ostream &os, const Token::Loc &loc) noexcept;
+
+    /**
+     * @brief Returns a human-readable token representation for diagnostics.
+     *
+     * The returned string is intended to be user-facing. For example, a token
+     * with tag `T_IDENT` and location `[0, 5)` is displayed as `identifier [0, 5)`.
+     *
+     * @param[in] token Token to display.
+     * @return Token display string.
+     */
+    std::ostream &operator<<(std::ostream &os, const Token &token) noexcept;
+
+    struct TokenStream final
+    {
+        std::string_view source;
+        std::vector<Token::Tag> tags;
+        std::vector<uint32_t> starts;
+        std::vector<uint32_t> ends;
+
+        std::string_view slice(TokenIndex idx) const noexcept
+        {
+            return source.substr(starts[idx], ends[idx] - starts[idx]);
+        }
+
+        std::string_view trivia(TokenIndex idx) const noexcept
+        {
+            uint32_t prev_end = (idx == 0) ? 0 : ends[idx - 1];
+            return source.substr(prev_end, starts[idx] - prev_end);
+        }
+
+        bool is_adjacent(TokenIndex a, TokenIndex b) const noexcept
+        {
+            return ends[a] == starts[b];
+        }
+    }
 
 } // namespace cora
 
