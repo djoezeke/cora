@@ -13,8 +13,8 @@
 #ifndef CORA_SUPPORT_SOURCEMANAGER_H
 #define CORA_SUPPORT_SOURCEMANAGER_H
 
-#include <Cora/Support/SourceBuffer.h>
-#include <Cora/Support/SourceLocation.h>
+#include <Cora/Core/SourceBuffer.h>
+#include <Cora/Core/SourceLocation.h>
 
 #include <cstdint>
 #include <memory>

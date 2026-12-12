@@ -430,6 +430,16 @@ namespace cora::parser
          */
         ast::Node::NIndex parseShorthandDecl(bool consume_semicolon = true);
         /**
+         * @brief Parses `name : type = value` declarations without a keyword.
+         *
+         * This is the declaration form used by the language examples, for
+         * example `sum : u32 = 0;`.
+         *
+         * @param[in] consume_semicolon True to require the terminating semicolon.
+         * @return Binding declaration node.
+         */
+        ast::Node::NIndex parseTypedDecl(bool consume_semicolon = true);
+        /**
          * @brief Parses one statement.
          *
          * @return Statement node.

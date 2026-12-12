@@ -793,6 +793,10 @@ namespace cora::parser
             {
                 return parseShorthandDecl(true);
             }
+            if (peekTag(1) == Tag::T_COLON)
+            {
+                return parseTypedDecl(true);
+            }
             break;
         case Tag::T_EXPORT:
         case Tag::T_EXTERN:
@@ -827,15 +831,35 @@ namespace cora::parser
         (void)advance();
 
         Node::TIndex target = Node::TNull;
-        if (check(Tag::T_STRLIT) || check(Tag::T_IDENT))
+        const std::size_t path_start = m_list_scratch.size();
+        if (check(Tag::T_STRLIT))
         {
             target = currentIndex();
             (void)advance();
-            if (m_ast.token(target).tag == Tag::T_STRLIT &&
-                !isValidImportSyntax(m_ast.tokenText(target)))
+            if (!isValidImportSyntax(m_ast.tokenText(target)))
             {
                 report(DiagID::err_expected_token, tokenSpan(target),
                        "invalid import path or selected-symbol list");
+            }
+        }
+        else if (check(Tag::T_IDENT))
+        {
+            target = currentIndex();
+            appendListItem(target);
+            (void)advance();
+
+            while (match(Tag::T_COLONCOLON))
+            {
+                if (check(Tag::T_IDENT))
+                {
+                    appendListItem(currentIndex());
+                    (void)advance();
+                }
+                else
+                {
+                    errorExpected(Tag::T_IDENT);
+                    break;
+                }
             }
         }
         else if (match(Tag::T_LT))
@@ -865,7 +889,10 @@ namespace cora::parser
 
         (void)match(Tag::T_SEMI);
 
+        const ListRange path = commitList(path_start);
         Node::Data data{};
+        data.extra_data.at = path.at;
+        data.extra_data.count = path.count;
         return makeNode(Node::Tag::ImportDecl, target, data,
                         static_cast<Node::TIndex>(start), previousIndex());
     }
@@ -1321,6 +1348,36 @@ namespace cora::parser
                         static_cast<Node::TIndex>(start), previousIndex());
     }
 
+    ast::Node::NIndex Parser::parseTypedDecl(bool consume_semicolon)
+    {
+        const std::size_t start = cursor();
+        const Node::TIndex name = currentIndex();
+        (void)advance();
+        (void)expect(Tag::T_COLON);
+
+        const Node::NIndex type = parseType();
+        Node::NIndex init = Node::NNull;
+        if (match(Tag::T_ASSIGN) || match(Tag::T_COLONEQ))
+        {
+            init = parseExpression();
+        }
+
+        if (consume_semicolon && !match(Tag::T_SEMI))
+        {
+            if (!isStatementBoundary(peekTag()))
+            {
+                warnMissingSemicolon();
+                synchronizeStatement();
+            }
+        }
+
+        Node::Data data{};
+        data.let_decl.type = type;
+        data.let_decl.init = init;
+        return makeNode(Node::Tag::LetDecl, name, data,
+                        static_cast<Node::TIndex>(start), previousIndex());
+    }
+
     ast::Node::NIndex Parser::parseStatement()
     {
         switch (peekTag())
@@ -1357,6 +1414,10 @@ namespace cora::parser
             if (peekTag(1) == Tag::T_COLONEQ)
             {
                 return parseShorthandDecl(true);
+            }
+            if (peekTag(1) == Tag::T_COLON)
+            {
+                return parseTypedDecl(true);
             }
             break;
         default:
@@ -1653,22 +1714,7 @@ namespace cora::parser
 
         if (check(Tag::T_IDENT) && peekTag(1) == Tag::T_COLON)
         {
-            const std::size_t start = cursor();
-            const Node::TIndex name = currentIndex();
-            (void)advance();
-            (void)advance();
-            const Node::NIndex type = parseType();
-            Node::NIndex init = Node::NNull;
-            if (match(Tag::T_ASSIGN))
-            {
-                init = parseExpression();
-            }
-
-            Node::Data data{};
-            data.let_decl.type = type;
-            data.let_decl.init = init;
-            return makeNode(Node::Tag::LetDecl, name, data,
-                            static_cast<Node::TIndex>(start), previousIndex());
+            return parseTypedDecl(false);
         }
 
         if (check(Tag::T_SEMI) || check(Tag::T_RPAREN) || atEnd())

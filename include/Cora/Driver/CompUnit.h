@@ -15,10 +15,10 @@
 #include <Cora/AST/AST.h>
 #include <Cora/CIR/CIR.h>
 #include <Cora/Core/Diagnostic.h>
+#include <Cora/Core/SourceLocation.h>
+#include <Cora/Core/SourceManager.h>
+#include <Cora/Driver/Module.h>
 #include <Cora/Support/InternPool.h>
-#include <Cora/Support/Module.h>
-#include <Cora/Support/SourceLocation.h>
-#include <Cora/Support/SourceManager.h>
 
 #include <cstdint>
 #include <memory>

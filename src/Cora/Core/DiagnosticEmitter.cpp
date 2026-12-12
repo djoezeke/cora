@@ -205,6 +205,14 @@ namespace cora::diag
             }
         }
 
+        for (const Label &label : diagnostic.labels())
+        {
+            if (show_source_ranges_ && label.style == LabelStyle::Secondary &&
+                label.span.is_valid())
+            {
+                write_snippet(label, diagnostic.severity());
+            }
+        }
         for (const std::string &hint : diagnostic.hints())
         {
             out_ << hint << '\n';
@@ -253,7 +261,12 @@ namespace cora::diag
         {
             out_ << "\033[0m";
         }
-        out_ << ' ' << diagnostic.message() << code_suffix(diagnostic) << '\n';
+        out_ << ' ' << diagnostic.message();
+        if (show_option_)
+        {
+            out_ << code_suffix(diagnostic);
+        }
+        out_ << '\n';
     }
 
     void TextEmitter::write_snippet(const Label &label, Severity severity)

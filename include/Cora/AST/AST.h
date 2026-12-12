@@ -17,7 +17,7 @@
 #include <Cora/Core/DiagnosticCodes.h>
 #include <Cora/Lexer/Token.h>
 #include <Cora/Lexer/TokenList.h>
-#include <Cora/Support/SourceLocation.h>
+#include <Cora/Core/SourceLocation.h>
 
 #include <cstddef>
 #include <cstdint>

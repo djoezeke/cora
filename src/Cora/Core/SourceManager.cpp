@@ -8,7 +8,7 @@
  * content may be replaced concurrently.
  */
 
-#include <Cora/Support/SourceManager.h>
+#include <Cora/Core/SourceManager.h>
 
 #include <algorithm>
 #include <filesystem>

@@ -14,10 +14,10 @@
 #define CORA_SUPPORT_COMPILATION_H
 
 #include <Cora/Core/DiagnosticConfig.h>
-#include <Cora/Support/CompUnit.h>
+#include <Cora/Core/SourceManager.h>
+#include <Cora/Driver/CompUnit.h>
+#include <Cora/Driver/Module.h>
 #include <Cora/Support/InternPool.h>
-#include <Cora/Support/Module.h>
-#include <Cora/Support/SourceManager.h>
 
 #include <cstddef>
 #include <cstdint>

@@ -17,6 +17,7 @@ function(cora_add_component component)
     target_include_directories("${target}"
         PUBLIC
             $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+            $<BUILD_INTERFACE:${CORA_GENERATED_INCLUDE_DIR}>
             $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     )
     target_compile_features("${target}" PUBLIC cxx_std_20)
@@ -36,38 +37,41 @@ endfunction()
 
 cora_add_component(Support)
 cora_add_component(Core)
+cora_add_component(Cache)
 cora_add_component(Lexer)
 cora_add_component(AST)
 cora_add_component(Parser)
 cora_add_component(CIR)
-cora_add_component(AIR)
-cora_add_component(Safety)
-cora_add_component(Sema)
-cora_add_component(Target)
 cora_add_component(Driver)
 
 target_link_libraries(CoraCore PUBLIC Cora::Support)
-target_link_libraries(CoraLexer PUBLIC Cora::Support)
-target_link_libraries(CoraAST PUBLIC Cora::Lexer Cora::Support)
+target_link_libraries(CoraCache
+    PUBLIC
+        Cora::Core
+        Cora::Support
+    PRIVATE
+        Cora::blake3
+)
+target_link_libraries(CoraLexer PUBLIC Cora::Core Cora::Support)
+target_link_libraries(CoraAST PUBLIC Cora::Core Cora::Lexer Cora::Support)
 target_link_libraries(CoraParser PUBLIC
     Cora::AST Cora::Core Cora::Lexer Cora::Support
 )
-target_link_libraries(CoraCIR PUBLIC Cora::Support)
-target_link_libraries(CoraCIR PRIVATE Cora::Parser)
-target_link_libraries(CoraAIR PUBLIC Cora::CIR Cora::Support)
-target_link_libraries(CoraSafety PUBLIC Cora::Support)
-target_link_libraries(CoraSema PUBLIC
-    Cora::CIR Cora::Core Cora::Safety Cora::Support
-)
-target_link_libraries(CoraTarget PUBLIC Cora::Support)
+target_link_libraries(CoraCIR PUBLIC Cora::Cache Cora::Core Cora::Support)
+target_link_libraries(CoraCIR PRIVATE Cora::AST Cora::Lexer Cora::Parser)
 target_link_libraries(CoraDriver PUBLIC
     Cora::AST
+    Cora::Cache
     Cora::CIR
     Cora::Core
     Cora::Lexer
     Cora::Parser
     Cora::Support
 )
+
+if(WIN32)
+    target_link_libraries(CoraSupport PRIVATE kernel32)
+endif()
 
 add_library(CoraCompiler INTERFACE)
 add_library(Cora::Compiler ALIAS CoraCompiler)

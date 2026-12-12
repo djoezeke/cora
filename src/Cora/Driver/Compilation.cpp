@@ -10,10 +10,10 @@
  */
 
 #include <Cora/Core/DiagnosticEngine.h>
+#include <Cora/Driver/Compilation.h>
+#include <Cora/Driver/CompUnit.h>
 #include <Cora/Driver/JobScheduler.h>
-#include <Cora/Support/Compilation.h>
-#include <Cora/Support/CompUnit.h>
-#include <Cora/Support/Module.h>
+#include <Cora/Driver/Module.h>
 
 #include <algorithm>
 #include <filesystem>

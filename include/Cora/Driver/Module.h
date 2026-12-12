@@ -10,7 +10,7 @@
 #ifndef CORA_SUPPORT_MODULE_H
 #define CORA_SUPPORT_MODULE_H
 
-#include <Cora/Support/SourceLocation.h>
+#include <Cora/Core/SourceLocation.h>
 
 #include <cstdint>
 #include <string>

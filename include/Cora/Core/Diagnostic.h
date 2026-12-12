@@ -10,7 +10,7 @@
 #ifndef CORA_DIAGNOSTIC_DIAGNOSTIC_H
 #define CORA_DIAGNOSTIC_DIAGNOSTIC_H
 
-#include <Cora/Support/SourceLocation.h>
+#include <Cora/Core/SourceLocation.h>
 
 #include <cstdint>
 #include <string_view>

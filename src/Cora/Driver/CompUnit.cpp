@@ -10,11 +10,10 @@
  * emitter.
  */
 
-#include <Cora/Support/CompUnit.h>
-
 #include <Cora/CIR/Lowering.h>
 #include <Cora/CIR/Verifier.h>
 #include <Cora/Core/DiagnosticEngine.h>
+#include <Cora/Driver/CompUnit.h>
 #include <Cora/Lexer/Lexer.h>
 #include <Cora/Parser/Parser.h>
 
@@ -602,7 +601,34 @@ namespace cora
                 }
                 else
                 {
-                    request.module.assign(text);
+                    const ast::Node::Data &decl_data =
+                        state->tree.data(declaration);
+                    const ast::IndexList path = state->tree.extra(
+                        decl_data.extra_data.at, decl_data.extra_data.count);
+                    if (path.size() >= 2)
+                    {
+                        std::string module;
+                        for (std::size_t part = 0; part + 1 < path.size();
+                             ++part)
+                        {
+                            if (!module.empty())
+                            {
+                                module += "::";
+                            }
+                            module += state->tree.tokenText(path[part]);
+                        }
+                        request.module = std::move(module);
+                        request.symbols.emplace_back(
+                            state->tree.tokenText(path[path.size() - 1]));
+                    }
+                    else if (path.size() == 1)
+                    {
+                        request.module.assign(state->tree.tokenText(path[0]));
+                    }
+                    else
+                    {
+                        request.module.assign(text);
+                    }
                 }
 
                 state->import_names.push_back(request.module);

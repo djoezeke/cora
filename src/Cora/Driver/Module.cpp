@@ -10,7 +10,7 @@
  * candidate ordering.
  */
 
-#include <Cora/Support/Module.h>
+#include <Cora/Driver/Module.h>
 
 #include <algorithm>
 #include <filesystem>

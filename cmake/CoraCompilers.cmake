@@ -8,12 +8,13 @@ include(CheckCXXCompilerFlag)
 function(cora_configure_compiler target)
     if(CORA_ENABLE_WARNINGS)
         if(MSVC)
-            target_compile_options("${target}" PRIVATE /W4 /permissive-)
+            target_compile_options("${target}" PRIVATE /W4 /permissive- /WX)
         elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
             target_compile_options("${target}" PRIVATE
                 -Wall
                 -Wextra
                 -Wpedantic
+                -Werror
             )
         endif()
     endif()

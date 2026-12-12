@@ -119,4 +119,16 @@ file(GLOB_RECURSE CORA_TEST_SOURCES CONFIGURE_DEPENDS
 #     DEPENDS Cora::Compiler
 # )
 
+cora_add_test(cora-frontend-tests
+    SOURCES ${CORA_TEST_SOURCES}
+    DEPENDS Cora::Compiler
+)
+
+if(TARGET cora)
+    add_dependencies(cora-frontend-tests cora)
+    target_compile_definitions(cora-frontend-tests PRIVATE
+        "CORA_EXECUTABLE=\"$<TARGET_FILE:cora>\""
+    )
+endif()
+
 # ===================================================================================
