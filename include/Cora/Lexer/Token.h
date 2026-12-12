@@ -13,7 +13,8 @@
 #include <cstdint>
 #include <string_view>
 
-/** @brief Miscellaneous token tags: EOF, identifiers, literals, and doc comments. */
+/** @brief Miscellaneous token tags: EOF, identifiers, literals, and doc
+ * comments. */
 #define TOKENS_MISC               \
     F(T_EOF, "end of file")       \
     F(T_IDENT, "identifier")      \
@@ -150,83 +151,80 @@
  * Error tokens carry one of these values so callers can report a stable
  * diagnostic without re-parsing the token text.
  */
-enum class LexerError
-{
-    None = 0, ///< No error.
+enum class LexerError {
+    None = 0,  ///< No error.
 
     // General / Character-level
-    UnknownCharacter,         ///< Unrecognized byte or symbol.
-    InvalidUtf8Encoding,      ///< Malformed UTF-8 sequence.
-    NullCharacterInSource,    ///< Embedded NUL byte.
-    UnicodeHomoglyph,         ///< Confusable UTF-8 character in an identifier.
-    BidirectionalControlChar, ///< Unpaired or dangerous BiDi override.
+    UnknownCharacter,          ///< Unrecognized byte or symbol.
+    InvalidUtf8Encoding,       ///< Malformed UTF-8 sequence.
+    NullCharacterInSource,     ///< Embedded NUL byte.
+    UnicodeHomoglyph,          ///< Confusable UTF-8 character in an identifier.
+    BidirectionalControlChar,  ///< Unpaired or dangerous BiDi override.
 
     // Comments
-    UnterminatedBlockComment, ///< Missing `*/` before end of file.
+    UnterminatedBlockComment,  ///< Missing `*/` before end of file.
 
     // Identifiers & Prefixes
-    InvalidIdentifier,      ///< Invalid character or emoji in an identifier.
-    UnknownLiteralPrefix,   ///< Unknown prefix such as `foo"bar"`.
-    UnknownLifetimePrefix,  ///< Unknown lifetime prefix such as `foo'a`.
-    InvalidRawStringPrefix, ///< Too many `#` or an invalid raw-string delimiter.
+    InvalidIdentifier,       ///< Invalid character or emoji in an identifier.
+    UnknownLiteralPrefix,    ///< Unknown prefix such as `foo"bar"`.
+    UnknownLifetimePrefix,   ///< Unknown lifetime prefix such as `foo'a`.
+    InvalidRawStringPrefix,  ///< Too many `#` or an invalid raw-string
+                             ///< delimiter.
 
     // String & Character Literals
-    UnterminatedString,     ///< Missing closing `"` before newline or EOF.
-    UnterminatedChar,       ///< Missing closing `'`.
-    EmptyCharLiteral,       ///< `''`.
-    MultiCharInCharLiteral, ///< `'ab'` when invalid for the target type.
-    InvalidEscapeSequence,  ///< Unknown `\x` escape.
-    InvalidUnicodeEscape,   ///< Malformed `\u{...}` or `\uXXXX`.
-    InvalidHexEscape,       ///< Incomplete `\xNN` escape.
-    UnescapedControlChar,   ///< Raw tab or newline inside a single-line string.
+    UnterminatedString,      ///< Missing closing `"` before newline or EOF.
+    UnterminatedChar,        ///< Missing closing `'`.
+    EmptyCharLiteral,        ///< `''`.
+    MultiCharInCharLiteral,  ///< `'ab'` when invalid for the target type.
+    InvalidEscapeSequence,   ///< Unknown `\x` escape.
+    InvalidUnicodeEscape,    ///< Malformed `\u{...}` or `\uXXXX`.
+    InvalidHexEscape,        ///< Incomplete `\xNN` escape.
+    UnescapedControlChar,  ///< Raw tab or newline inside a single-line string.
 
     // Numeric Literals
-    EmptyNumericDigits,      ///< `0x`, `0b`, or `0o` with no digits.
-    InvalidDigitForBase,     ///< Digit outside the selected base.
-    EmptyExponent,           ///< `1.0e` or `1e+` with no digits.
-    HexFloatMissingExponent, ///< Hex float without a `p`/`P` exponent.
-    InvalidNumericSuffix,    ///< Invalid characters trailing a number.
-    NumericOverflow,         ///< Literal exceeds the target integer width.
+    EmptyNumericDigits,       ///< `0x`, `0b`, or `0o` with no digits.
+    InvalidDigitForBase,      ///< Digit outside the selected base.
+    EmptyExponent,            ///< `1.0e` or `1e+` with no digits.
+    HexFloatMissingExponent,  ///< Hex float without a `p`/`P` exponent.
+    InvalidNumericSuffix,     ///< Invalid characters trailing a number.
+    NumericOverflow,          ///< Literal exceeds the target integer width.
 
     // Preprocessor / Directive-specific
-    UnterminatedHeaderName,       ///< Missing `>` or `"` in `#include`.
-    InvalidPreprocessorDirective, ///< Unknown or malformed directive.
-    TrailingTokensInDirective,    ///< Extra tokens after a directive body.
-    StrayBackslashNewline,        ///< Whitespace between `\` and the newline.
+    UnterminatedHeaderName,        ///< Missing `>` or `"` in `#include`.
+    InvalidPreprocessorDirective,  ///< Unknown or malformed directive.
+    TrailingTokensInDirective,     ///< Extra tokens after a directive body.
+    StrayBackslashNewline,         ///< Whitespace between `\` and the newline.
 };
 
-namespace cora
-{
+namespace cora {
 
-    // Token flags. Values are stored in the token pool's flag column rather
-    // than in the token itself, keeping `Token` a compact (tag, location)
-    // value as required by the frontend design.
-    /** @brief Token begins a source line (set in the token flag column). */
+// Token flags. Values are stored in the token pool's flag column rather
+// than in the token itself, keeping `Token` a compact (tag, location)
+// value as required by the frontend design.
+/** @brief Token begins a source line (set in the token flag column). */
 #define TOKEN_AT_LINE_START (1u << 0)
 
-    /**
-     * @brief One lexical token: a tag plus a half-open source byte range.
-     *
-     * Tokens are value types stored in `lexer::TokenList`. The tag enumerators
-     * are generated by the `TOKENS_*` macros; `KEYWORD_START`/`KEYWORD_END`
-     * and the other range markers bound the generated groups.
-     */
-    struct Token final
-    {
-        using Index = std::uint32_t; ///< Token index into a token list.
+/**
+ * @brief One lexical token: a tag plus a half-open source byte range.
+ *
+ * Tokens are value types stored in `lexer::TokenList`. The tag enumerators
+ * are generated by the `TOKENS_*` macros; `KEYWORD_START`/`KEYWORD_END`
+ * and the other range markers bound the generated groups.
+ */
+struct Token final {
+    using Index = std::uint32_t;  ///< Token index into a token list.
 
-    public:
-        /**
-         * @brief Lexical category of a token.
-         *
-         * Enumerators are generated from `TOKENS_MISC`, `TOKENS_KEYWORDS`,
-         * `TOKENS_PUNCT`, and `ERROR_TOKENS`. The `*_START`/`*_END` markers
-         * allow range checks, and `TOKEN_COUNT` is the number of tags.
-         */
-        enum class Tag : std::uint8_t
-        {
+   public:
+    /**
+     * @brief Lexical category of a token.
+     *
+     * Enumerators are generated from `TOKENS_MISC`, `TOKENS_KEYWORDS`,
+     * `TOKENS_PUNCT`, and `ERROR_TOKENS`. The `*_START`/`*_END` markers
+     * allow range checks, and `TOKEN_COUNT` is the number of tags.
+     */
+    enum class Tag : std::uint8_t {
 #define F(e, n) e,
-            // clang-format off
+        // clang-format off
 
             TOKENS_MISC
 
@@ -244,98 +242,93 @@ namespace cora
 
             TOKEN_COUNT, ///< Number of token tags.
 
-            // clang-format on
+    // clang-format on
 #undef F
-        };
-
-        /**
-         * @brief Half-open byte range of a token in the source buffer.
-         *
-         * Offsets are 32-bit so a token remains a 12-byte trivially copyable
-         * value. Source buffers are therefore limited to 4 GiB.
-         */
-        struct Loc final
-        {
-            std::uint32_t start = 0; ///< Byte offset of the first character.
-            std::uint32_t end = 0;   ///< Byte offset one past the last character.
-        };
-
-        /**
-         * @brief Maps an identifier spelling to its keyword tag.
-         *
-         * The lookup is allocation-free and accepts the language's keyword
-         * aliases (`func`, `pub`, `mut`, and `using`). Non-keyword spellings
-         * return `T_IDENT`.
-         *
-         * @param[in] text Identifier spelling.
-         * @return Keyword tag, or `T_IDENT`.
-         */
-        [[nodiscard]] static Tag getKeyword(std::string_view text) noexcept;
-
-        Tag tag = Tag::T_EOF; ///< Lexical category.
-        Loc loc{0, 0};        ///< Source byte range.
     };
 
     /**
-     * @brief Returns the canonical token tag name for diagnostics.
+     * @brief Half-open byte range of a token in the source buffer.
      *
-     * The returned string is a stable identifier for the tag, and is not
-     * intended to be user-facing. For example, `T_IDENT` is the name of the
-     * identifier token tag.
-     *
-     * @param[in] tag Token tag.
-     * @return Tag name string.
+     * Offsets are 32-bit so a token remains a 12-byte trivially copyable
+     * value. Source buffers are therefore limited to 4 GiB.
      */
-    std::ostream &operator<<(std::ostream &os, Token::Tag tag) noexcept;
+    struct Loc final {
+        std::uint32_t start = 0;  ///< Byte offset of the first character.
+        std::uint32_t end = 0;    ///< Byte offset one past the last character.
+    };
 
     /**
-     * @brief Returns a human-readable token tag name for diagnostics.
+     * @brief Maps an identifier spelling to its keyword tag.
      *
-     * The returned string is intended to be user-facing. For example, the
-     * identifier token tag is displayed as `identifier`.
+     * The lookup is allocation-free and accepts the language's keyword
+     * aliases (`func`, `pub`, `mut`, and `using`). Non-keyword spellings
+     * return `T_IDENT`.
      *
-     * @param[in] tag Token tag.
-     * @return Tag display string.
+     * @param[in] text Identifier spelling.
+     * @return Keyword tag, or `T_IDENT`.
      */
-    std::ostream &operator<<(std::ostream &os, const Token::Loc &loc) noexcept;
+    [[nodiscard]] static Tag getKeyword(std::string_view text) noexcept;
 
-    /**
-     * @brief Returns a human-readable token representation for diagnostics.
-     *
-     * The returned string is intended to be user-facing. For example, a token
-     * with tag `T_IDENT` and location `[0, 5)` is displayed as `identifier [0, 5)`.
-     *
-     * @param[in] token Token to display.
-     * @return Token display string.
-     */
-    std::ostream &operator<<(std::ostream &os, const Token &token) noexcept;
+    Tag tag = Tag::T_EOF;  ///< Lexical category.
+    Loc loc{0, 0};         ///< Source byte range.
+};
 
-    struct TokenStream final
-    {
-        std::string_view source;
-        std::vector<Token::Tag> tags;
-        std::vector<uint32_t> starts;
-        std::vector<uint32_t> ends;
+/**
+ * @brief Returns the canonical token tag name for diagnostics.
+ *
+ * The returned string is a stable identifier for the tag, and is not
+ * intended to be user-facing. For example, `T_IDENT` is the name of the
+ * identifier token tag.
+ *
+ * @param[in] tag Token tag.
+ * @return Tag name string.
+ */
+std::ostream& operator<<(std::ostream& os, Token::Tag tag) noexcept;
 
-        std::string_view slice(TokenIndex idx) const noexcept
-        {
-            return source.substr(starts[idx], ends[idx] - starts[idx]);
-        }
+/**
+ * @brief Returns a human-readable token tag name for diagnostics.
+ *
+ * The returned string is intended to be user-facing. For example, the
+ * identifier token tag is displayed as `identifier`.
+ *
+ * @param[in] tag Token tag.
+ * @return Tag display string.
+ */
+std::ostream& operator<<(std::ostream& os, const Token::Loc& loc) noexcept;
 
-        std::string_view trivia(TokenIndex idx) const noexcept
-        {
-            uint32_t prev_end = (idx == 0) ? 0 : ends[idx - 1];
-            return source.substr(prev_end, starts[idx] - prev_end);
-        }
+/**
+ * @brief Returns a human-readable token representation for diagnostics.
+ *
+ * The returned string is intended to be user-facing. For example, a token
+ * with tag `T_IDENT` and location `[0, 5)` is displayed as `identifier [0, 5)`.
+ *
+ * @param[in] token Token to display.
+ * @return Token display string.
+ */
+std::ostream& operator<<(std::ostream& os, const Token& token) noexcept;
 
-        bool is_adjacent(TokenIndex a, TokenIndex b) const noexcept
-        {
-            return ends[a] == starts[b];
-        }
+struct TokenStream final {
+    std::string_view source;
+    std::vector<Token::Tag> tags;
+    std::vector<uint32_t> starts;
+    std::vector<uint32_t> ends;
+
+    std::string_view slice(Token::Index idx) const noexcept {
+        return source.substr(starts[idx], ends[idx] - starts[idx]);
     }
 
-} // namespace cora
+    std::string_view trivia(Token::Index idx) const noexcept {
+        uint32_t prev_end = (idx == 0) ? 0 : ends[idx - 1];
+        return source.substr(prev_end, starts[idx] - prev_end);
+    }
 
-using Token = cora::Token; ///< Compatibility alias for the token value type.
+    bool is_adjacent(Token::Index a, Token::Index b) const noexcept {
+        return ends[a] == starts[b];
+    }
+};
 
-#endif // CORA_LEXER_TOKEN_H
+}  // namespace cora
+
+using Token = cora::Token;  ///< Compatibility alias for the token value type.
+
+#endif  // CORA_LEXER_TOKEN_H

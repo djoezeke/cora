@@ -18,111 +18,104 @@
 #include <string_view>
 #include <vector>
 
-namespace cora::ast
-{
-    struct AST; ///< Parsed syntax tree.
+namespace cora::ast {
+struct AST;  ///< Parsed syntax tree.
 }
 
-namespace cora::cir
-{
-    class CIR; ///< Lowered representation.
+namespace cora::cir {
+class CIR;  ///< Lowered representation.
 }
 
 /** @brief Command-line driver and parallel job scheduling. */
-namespace cora::driver
-{
+namespace cora::driver {
+/**
+ * @brief When ANSI color is used in terminal output.
+ */
+enum class ColorMode : std::uint8_t {
+    Auto,    ///< Color only when the destination is a terminal.
+    Always,  ///< Always emit ANSI escapes.
+    Never,   ///< Never emit ANSI escapes.
+};
+
+/**
+ * @brief Diagnostic output format selected on the command line.
+ */
+enum class DiagnosticFormat : std::uint8_t {
+    Text,  ///< Human-readable terminal output.
+    Json,  ///< Machine-readable JSON.
+};
+
+/**
+ * @brief Parsed command-line configuration.
+ */
+struct DriverOptions {
+    std::vector<std::string> inputs;    ///< Input source paths.
+    std::string output;                 ///< Output path; empty means stdout.
+    std::size_t jobs = 0;               ///< 0 selects the hardware default.
+    bool emit_cir = true;               ///< Print lowered CIR.
+    bool check = false;                 ///< Parse/lower without emitting.
+    bool warnings_as_errors = false;    ///< Promote warnings to errors.
+    ColorMode color = ColorMode::Auto;  ///< Color policy.
+    DiagnosticFormat diagnostic_format =
+        DiagnosticFormat::Text;  ///< Diagnostic format.
+    bool show_help = false;      ///< Print usage and exit.
+    bool show_version = false;   ///< Print version and exit.
+};
+
+/**
+ * @brief Parses command-line arguments.
+ *
+ * @param[in] argc Argument count.
+ * @param[in] argv Argument vector; must contain `argc` entries.
+ * @param[out] options Parsed configuration.
+ * @param[out] error Failure text when parsing fails.
+ * @return True when every argument was accepted.
+ */
+[[nodiscard]] bool parse_driver_options(int argc, char** argv,
+                                        DriverOptions& options,
+                                        std::string& error);
+
+/// @brief Returns the usage text printed by `--help`.
+[[nodiscard]] std::string driver_usage();
+/// @brief Returns the version line printed by `--version`.
+[[nodiscard]] std::string driver_version();
+
+/**
+ * @brief Top-level compiler driver.
+ */
+class Driver {
+   public:
     /**
-     * @brief When ANSI color is used in terminal output.
+     * @brief Parses and lowers one in-memory source buffer.
+     *
+     * Lexes and parses `source` into `ast`, converts parse errors into
+     * text in `error`, then lowers to `cir` and verifies it.
+     *
+     * @param[in] source Source text.
+     * @param[in,out] ast Tree that receives the parse result.
+     * @param[in,out] cir Representation that receives the lowered program.
+     * @param[out] error First failure summary, or empty on success.
+     * @param[in] source_name Display name for diagnostics; empty means
+     *        a synthetic name.
+     * @return True when parsing, lowering, and verification all succeeded.
      */
-    enum class ColorMode : std::uint8_t
-    {
-        Auto,   ///< Color only when the destination is a terminal.
-        Always, ///< Always emit ANSI escapes.
-        Never,  ///< Never emit ANSI escapes.
-    };
+    [[nodiscard]] static bool lower_source(std::string_view source,
+                                           ast::AST& ast, cir::CIR& cir,
+                                           std::string& error,
+                                           std::string_view source_name = {});
 
     /**
-     * @brief Diagnostic output format selected on the command line.
-     */
-    enum class DiagnosticFormat : std::uint8_t
-    {
-        Text, ///< Human-readable terminal output.
-        Json, ///< Machine-readable JSON.
-    };
-
-    /**
-     * @brief Parsed command-line configuration.
-     */
-    struct DriverOptions
-    {
-        std::vector<std::string> inputs; ///< Input source paths.
-        std::string output; ///< Output path; empty means stdout.
-        std::size_t jobs = 0; ///< 0 selects the hardware default.
-        bool emit_cir = true; ///< Print lowered CIR.
-        bool check = false; ///< Parse/lower without emitting.
-        bool warnings_as_errors = false; ///< Promote warnings to errors.
-        ColorMode color = ColorMode::Auto; ///< Color policy.
-        DiagnosticFormat diagnostic_format = DiagnosticFormat::Text; ///< Diagnostic format.
-        bool show_help = false; ///< Print usage and exit.
-        bool show_version = false; ///< Print version and exit.
-    };
-
-    /**
-     * @brief Parses command-line arguments.
+     * @brief Runs the command-line compiler.
      *
      * @param[in] argc Argument count.
-     * @param[in] argv Argument vector; must contain `argc` entries.
-     * @param[out] options Parsed configuration.
-     * @param[out] error Failure text when parsing fails.
-     * @return True when every argument was accepted.
+     * @param[in] argv Argument vector.
+     * @param[in,out] out Normal-output stream.
+     * @param[in,out] err Diagnostic/error stream.
+     * @return Process exit code: 0 on success, nonzero on failure.
      */
-    [[nodiscard]] bool parse_driver_options(int argc, char **argv,
-                                            DriverOptions &options,
-                                            std::string &error);
+    int run(int argc, char** argv, std::ostream& out, std::ostream& err) const;
+};
 
-    /// @brief Returns the usage text printed by `--help`.
-    [[nodiscard]] std::string driver_usage();
-    /// @brief Returns the version line printed by `--version`.
-    [[nodiscard]] std::string driver_version();
+}  // namespace cora::driver
 
-    /**
-     * @brief Top-level compiler driver.
-     */
-    class Driver
-    {
-    public:
-        /**
-         * @brief Parses and lowers one in-memory source buffer.
-         *
-         * Lexes and parses `source` into `ast`, converts parse errors into
-         * text in `error`, then lowers to `cir` and verifies it.
-         *
-         * @param[in] source Source text.
-         * @param[in,out] ast Tree that receives the parse result.
-         * @param[in,out] cir Representation that receives the lowered program.
-         * @param[out] error First failure summary, or empty on success.
-         * @param[in] source_name Display name for diagnostics; empty means
-         *        a synthetic name.
-         * @return True when parsing, lowering, and verification all succeeded.
-         */
-        [[nodiscard]] static bool lower_source(std::string_view source,
-                                               ast::AST &ast, cir::CIR &cir,
-                                               std::string &error,
-                                               std::string_view source_name = {});
-
-        /**
-         * @brief Runs the command-line compiler.
-         *
-         * @param[in] argc Argument count.
-         * @param[in] argv Argument vector.
-         * @param[in,out] out Normal-output stream.
-         * @param[in,out] err Diagnostic/error stream.
-         * @return Process exit code: 0 on success, nonzero on failure.
-         */
-        int run(int argc, char **argv, std::ostream &out,
-                std::ostream &err) const;
-    };
-
-} // namespace cora::driver
-
-#endif // CORA_DRIVER_DRIVER_H
+#endif  // CORA_DRIVER_DRIVER_H

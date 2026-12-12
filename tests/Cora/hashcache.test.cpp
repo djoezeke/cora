@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "CacheTestSupport.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -15,90 +16,75 @@
 #include <thread>
 #include <vector>
 
-#include "CacheTestSupport.h"
+namespace {
+/**
+ * @brief Advances a file's modification time enough to defeat same-tick writes.
+ */
+void bump_mtime(const std::filesystem::path& path) {
+    std::error_code ec;
+    const std::filesystem::file_time_type current =
+        std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        throw std::runtime_error("cannot read mtime for '" + path.string() +
+                                 "': " + ec.message());
+    }
+    std::filesystem::last_write_time(path, current + std::chrono::seconds(2),
+                                     ec);
+    if (ec) {
+        throw std::runtime_error("cannot set mtime for '" + path.string() +
+                                 "': " + ec.message());
+    }
+}
 
-namespace
-{
-    /**
-     * @brief Advances a file's modification time enough to defeat same-tick writes.
-     */
-    void bump_mtime(const std::filesystem::path &path)
-    {
-        std::error_code ec;
-        const std::filesystem::file_time_type current =
-            std::filesystem::last_write_time(path, ec);
-        if (ec)
-        {
-            throw std::runtime_error("cannot read mtime for '" + path.string() +
-                                     "': " + ec.message());
-        }
-        std::filesystem::last_write_time(path,
-                                         current + std::chrono::seconds(2), ec);
-        if (ec)
-        {
-            throw std::runtime_error("cannot set mtime for '" + path.string() +
-                                     "': " + ec.message());
-        }
+/**
+ * @brief Validates the fixed-size hint envelope and its embedded digest.
+ */
+void check_hint(const std::filesystem::path& hint_path,
+                const cora::cache::Hash& expected,
+                std::uint64_t expected_file_size) {
+    const std::vector<std::uint8_t> bytes =
+        cora::support::read_file_bytes(hint_path);
+    REQUIRE(bytes.size() == 68);
+
+    const std::array<std::uint8_t, 4> magic{'C', 'H', 'N', 'T'};
+    CHECK(std::equal(magic.begin(), magic.end(), bytes.begin()));
+
+    const std::uint32_t version = static_cast<std::uint32_t>(bytes[4]) |
+                                  (static_cast<std::uint32_t>(bytes[5]) << 8) |
+                                  (static_cast<std::uint32_t>(bytes[6]) << 16) |
+                                  (static_cast<std::uint32_t>(bytes[7]) << 24);
+    CHECK(version == 1);
+
+    std::uint64_t stored_size = 0;
+    for (int index = 0; index < 8; ++index) {
+        stored_size |= static_cast<std::uint64_t>(bytes[28 + index])
+                       << (index * 8);
+    }
+    CHECK(stored_size == expected_file_size);
+    CHECK(std::equal(expected.bytes.begin(), expected.bytes.end(),
+                     bytes.begin() + 36));
+}
+
+/**
+ * @brief Enables hook recording for a test and restores it afterwards.
+ */
+class HookRecording {
+   public:
+    HookRecording() {
+        cora::support::set_fsync_hook_recording(true);
+        cora::support::reset_fsync_hook_stats();
     }
 
-    /**
-     * @brief Validates the fixed-size hint envelope and its embedded digest.
-     */
-    void check_hint(const std::filesystem::path &hint_path,
-                    const cora::cache::Hash &expected,
-                    std::uint64_t expected_file_size)
-    {
-        const std::vector<std::uint8_t> bytes =
-            cora::support::read_file_bytes(hint_path);
-        REQUIRE(bytes.size() == 68);
+    ~HookRecording() { cora::support::set_fsync_hook_recording(false); }
 
-        const std::array<std::uint8_t, 4> magic{'C', 'H', 'N', 'T'};
-        CHECK(std::equal(magic.begin(), magic.end(), bytes.begin()));
+    HookRecording(const HookRecording&) = delete;
+    HookRecording& operator=(const HookRecording&) = delete;
+    HookRecording(HookRecording&&) = delete;
+    HookRecording& operator=(HookRecording&&) = delete;
+};
+}  // namespace
 
-        const std::uint32_t version =
-            static_cast<std::uint32_t>(bytes[4]) |
-            (static_cast<std::uint32_t>(bytes[5]) << 8) |
-            (static_cast<std::uint32_t>(bytes[6]) << 16) |
-            (static_cast<std::uint32_t>(bytes[7]) << 24);
-        CHECK(version == 1);
-
-        std::uint64_t stored_size = 0;
-        for (int index = 0; index < 8; ++index)
-        {
-            stored_size |= static_cast<std::uint64_t>(bytes[28 + index])
-                           << (index * 8);
-        }
-        CHECK(stored_size == expected_file_size);
-        CHECK(std::equal(expected.bytes.begin(), expected.bytes.end(),
-                         bytes.begin() + 36));
-    }
-
-    /**
-     * @brief Enables hook recording for a test and restores it afterwards.
-     */
-    class HookRecording
-    {
-    public:
-        HookRecording()
-        {
-            cora::support::set_fsync_hook_recording(true);
-            cora::support::reset_fsync_hook_stats();
-        }
-
-        ~HookRecording()
-        {
-            cora::support::set_fsync_hook_recording(false);
-        }
-
-        HookRecording(const HookRecording &) = delete;
-        HookRecording &operator=(const HookRecording &) = delete;
-        HookRecording(HookRecording &&) = delete;
-        HookRecording &operator=(HookRecording &&) = delete;
-    };
-} // namespace
-
-TEST_CASE("HashCache returns stable content hashes", "[cache][hashcache]")
-{
+TEST_CASE("HashCache returns stable content hashes", "[cache][hashcache]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "source.cora";
     const std::string content = "func main() {}\n";
@@ -119,8 +105,8 @@ TEST_CASE("HashCache returns stable content hashes", "[cache][hashcache]")
     check_hint(hint, expected, static_cast<std::uint64_t>(content.size()));
 }
 
-TEST_CASE("HashCache hint writes are durable and reused", "[cache][hashcache]")
-{
+TEST_CASE("HashCache hint writes are durable and reused",
+          "[cache][hashcache]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "source.cora";
     const std::string content = "durable hint\n";
@@ -171,8 +157,7 @@ TEST_CASE("HashCache hint writes are durable and reused", "[cache][hashcache]")
     CHECK(stats.fsync_dir_calls == 0);
 }
 
-TEST_CASE("HashCache invalidates on metadata mismatch", "[cache][hashcache]")
-{
+TEST_CASE("HashCache invalidates on metadata mismatch", "[cache][hashcache]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "source.cora";
     cora::test::write_text(file, "aaaa");
@@ -198,8 +183,7 @@ TEST_CASE("HashCache invalidates on metadata mismatch", "[cache][hashcache]")
     CHECK(fresh.content_hash(file) == original);
 }
 
-TEST_CASE("HashCache ignores missing and corrupt hints", "[cache][hashcache]")
-{
+TEST_CASE("HashCache ignores missing and corrupt hints", "[cache][hashcache]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "source.cora";
     cora::test::write_text(file, "content");
@@ -222,8 +206,8 @@ TEST_CASE("HashCache ignores missing and corrupt hints", "[cache][hashcache]")
     check_hint(hint, expected, 7);
 }
 
-TEST_CASE("HashCache reports missing and non-regular paths", "[cache][hashcache]")
-{
+TEST_CASE("HashCache reports missing and non-regular paths",
+          "[cache][hashcache]") {
     cora::test::TempDir directory;
     cora::cache::HashCache cache(directory / "cache");
 
@@ -236,21 +220,20 @@ TEST_CASE("HashCache reports missing and non-regular paths", "[cache][hashcache]
                     cora::support::CacheError);
 }
 
-TEST_CASE("HashCache handles empty files", "[cache][hashcache]")
-{
+TEST_CASE("HashCache handles empty files", "[cache][hashcache]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "empty.cora";
     cora::test::write_text(file, std::string_view{});
 
     cora::cache::HashCache cache(directory / "cache");
-    const cora::cache::Hash expected = cora::cache::hash_bytes(std::string_view{});
+    const cora::cache::Hash expected =
+        cora::cache::hash_bytes(std::string_view{});
     CHECK(cache.content_hash(file) == expected);
     check_hint(cache.hint_path_for(file), expected, 0);
 }
 
 TEST_CASE("HashCache concurrent hint writes remain consistent",
-          "[cache][hashcache][concurrency]")
-{
+          "[cache][hashcache][concurrency]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "shared.cora";
     const std::string content(4096, 'z');
@@ -262,29 +245,20 @@ TEST_CASE("HashCache concurrent hint writes remain consistent",
 
     std::atomic<bool> failed{false};
     std::vector<std::thread> threads;
-    for (int worker = 0; worker < 8; ++worker)
-    {
-        threads.emplace_back(
-            [&cache, &file, &expected, &failed]()
-            {
-                try
-                {
-                    for (int iteration = 0; iteration < 8; ++iteration)
-                    {
-                        if (cache.content_hash(file) != expected)
-                        {
-                            failed.store(true, std::memory_order_relaxed);
-                        }
+    for (int worker = 0; worker < 8; ++worker) {
+        threads.emplace_back([&cache, &file, &expected, &failed]() {
+            try {
+                for (int iteration = 0; iteration < 8; ++iteration) {
+                    if (cache.content_hash(file) != expected) {
+                        failed.store(true, std::memory_order_relaxed);
                     }
                 }
-                catch (...)
-                {
-                    failed.store(true, std::memory_order_relaxed);
-                }
-            });
+            } catch (...) {
+                failed.store(true, std::memory_order_relaxed);
+            }
+        });
     }
-    for (std::thread &thread : threads)
-    {
+    for (std::thread& thread : threads) {
         thread.join();
     }
     CHECK_FALSE(failed.load(std::memory_order_relaxed));

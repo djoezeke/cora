@@ -10,21 +10,18 @@
 
 #include <string>
 
-namespace cora
-{
+namespace cora {
 
-    std::ostream &operator<<(std::ostream &os, Token::Tag tag) noexcept
-    {
-        switch (tag)
-        {
+std::ostream& operator<<(std::ostream& os, Token::Tag tag) noexcept {
+    switch (tag) {
 #define F(e, n)         \
     case Token::Tag::e: \
         return os << std::string(n);
 
-            TOKENS_MISC
-            TOKENS_KEYWORDS
-            TOKENS_PUNCT
-            ERROR_TOKENS
+        TOKENS_MISC
+        TOKENS_KEYWORDS
+        TOKENS_PUNCT
+        ERROR_TOKENS
 #undef F
 
         case Token::Tag::KEYWORD_START:
@@ -41,25 +38,22 @@ namespace cora
             return os << std::string("ERROR_END");
         case Token::Tag::TOKEN_COUNT:
             return os << std::string("TOKEN_COUNT");
-        }
-
-        return os << std::string("TOKEN_UNKNOWN");
     }
 
-    std::ostream &operator<<(std::ostream &os, const Token::Loc &loc) noexcept
-    {
-        return os << std::string("[" + std::to_string(loc.start) + ", " + std::to_string(loc.end) + ")");
-    }
+    return os << std::string("TOKEN_UNKNOWN");
+}
 
-    std::ostream &operator<<(std::ostream &os, const Token &token) noexcept
-    {
-        return os << token.tag << std::string(" ") << token.loc;
-    }
+std::ostream& operator<<(std::ostream& os, const Token::Loc& loc) noexcept {
+    return os << std::string("[" + std::to_string(loc.start) + ", " +
+                             std::to_string(loc.end) + ")");
+}
 
-    Token::Tag Token::getKeyword(std::string_view text) noexcept
-    {
-        switch (text.size())
-        {
+std::ostream& operator<<(std::ostream& os, const Token& token) noexcept {
+    return os << token.tag << std::string(" ") << token.loc;
+}
+
+Token::Tag Token::getKeyword(std::string_view text) noexcept {
+    switch (text.size()) {
         case 2:
             if (text == "fn")
                 return Tag::T_FN;
@@ -126,8 +120,8 @@ namespace cora
             break;
         default:
             break;
-        }
-        return Tag::T_IDENT;
     }
+    return Tag::T_IDENT;
+}
 
-} // namespace cora
+}  // namespace cora

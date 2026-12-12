@@ -24,25 +24,22 @@
 #include <utility>
 #include <vector>
 
-namespace cora::core
-{
-class SourceManager; ///< File and source-text lookup used by emitters.
+namespace cora::core {
+class SourceManager;  ///< File and source-text lookup used by emitters.
 }
 
 /** @brief Diagnostic construction, classification, and reporting. */
-namespace cora::diag
-{
+namespace cora::diag {
 
-class DiagnosticEmitter; ///< Output backend attached to the engine.
+class DiagnosticEmitter;  ///< Output backend attached to the engine.
 
 /// Thread-safe coordinator shared by all compiler worker threads.
 ///
 /// Diagnostics are buffered and emitted on `flush()`/`finish()` so that
 /// parallel workers never contend on the output stream. Multiple emitters can
 /// be attached; each diagnostic is forwarded to every emitter in order.
-class DiagnosticEngine
-{
-public:
+class DiagnosticEngine {
+   public:
     /**
      * @brief Creates an engine with the supplied policy.
      *
@@ -52,20 +49,25 @@ public:
     /// @brief Flushes remaining diagnostics and releases emitters.
     ~DiagnosticEngine() = default;
 
-    DiagnosticEngine(const DiagnosticEngine &) = delete; ///< Shared by workers; not copyable.
-    DiagnosticEngine &operator=(const DiagnosticEngine &) = delete; ///< Shared by workers; not copyable.
+    DiagnosticEngine(const DiagnosticEngine&) =
+        delete;  ///< Shared by workers; not copyable.
+    DiagnosticEngine& operator=(const DiagnosticEngine&) =
+        delete;  ///< Shared by workers; not copyable.
 
     /// @brief Returns the mutable configuration (policy plus options).
-    [[nodiscard]] DiagnosticConfig &config() noexcept { return config_; }
+    [[nodiscard]] DiagnosticConfig& config() noexcept { return config_; }
     /// @brief Returns the configuration.
-    [[nodiscard]] const DiagnosticConfig &config() const noexcept { return config_; }
+    [[nodiscard]] const DiagnosticConfig& config() const noexcept {
+        return config_;
+    }
     /// @brief Returns the immutable options subset.
-    [[nodiscard]] const DiagnosticOptions &options() const noexcept
-    {
+    [[nodiscard]] const DiagnosticOptions& options() const noexcept {
         return config_.options();
     }
     /// @brief Returns the mutable options subset.
-    [[nodiscard]] DiagnosticOptions &options() noexcept { return config_.options(); }
+    [[nodiscard]] DiagnosticOptions& options() noexcept {
+        return config_.options();
+    }
 
     // ── Zero-boilerplate builder factories ──────────────────────────────
     /**
@@ -75,8 +77,7 @@ public:
      * @return Builder bound to this engine, or an inactive builder when
      *         errors are disabled.
      */
-    DiagnosticBuilder error(std::string_view message)
-    {
+    DiagnosticBuilder error(std::string_view message) {
         return make_generic(Severity::Error, message);
     }
     /**
@@ -85,8 +86,7 @@ public:
      * @param[in] message Human-readable message.
      * @return Builder bound to this engine.
      */
-    DiagnosticBuilder warning(std::string_view message)
-    {
+    DiagnosticBuilder warning(std::string_view message) {
         return make_generic(Severity::Warning, message);
     }
     /**
@@ -95,8 +95,7 @@ public:
      * @param[in] message Human-readable message.
      * @return Builder bound to this engine.
      */
-    DiagnosticBuilder remark(std::string_view message)
-    {
+    DiagnosticBuilder remark(std::string_view message) {
         return make_generic(Severity::Remark, message);
     }
     /**
@@ -105,8 +104,7 @@ public:
      * @param[in] message Human-readable message.
      * @return Builder bound to this engine.
      */
-    DiagnosticBuilder note(std::string_view message)
-    {
+    DiagnosticBuilder note(std::string_view message) {
         return make_generic(Severity::Note, message);
     }
     /**
@@ -115,8 +113,7 @@ public:
      * @param[in] message Human-readable message.
      * @return Builder bound to this engine.
      */
-    DiagnosticBuilder help(std::string_view message)
-    {
+    DiagnosticBuilder help(std::string_view message) {
         return make_generic(Severity::Help, message);
     }
     /**
@@ -125,8 +122,7 @@ public:
      * @param[in] message Human-readable message.
      * @return Builder bound to this engine.
      */
-    DiagnosticBuilder fatal(std::string_view message)
-    {
+    DiagnosticBuilder fatal(std::string_view message) {
         return make_generic(Severity::Fatal, message);
     }
 
@@ -156,8 +152,7 @@ public:
      * @return Builder, or an inactive builder when the diagnostic is disabled.
      */
     template <typename... Args>
-    DiagnosticBuilder emit(DiagID id, SourceSpan span, Args &&...args)
-    {
+    DiagnosticBuilder emit(DiagID id, SourceSpan span, Args&&... args) {
         return emit_impl(id, span, std::forward<Args>(args)...);
     }
 
@@ -172,10 +167,9 @@ public:
      * @return Builder, or an inactive builder when the diagnostic is disabled.
      */
     template <typename First, typename... Rest,
-              std::enable_if_t<
-                  !std::is_same_v<std::decay_t<First>, SourceSpan>, int> = 0>
-    DiagnosticBuilder emit(DiagID id, First &&first, Rest &&...rest)
-    {
+              std::enable_if_t<!std::is_same_v<std::decay_t<First>, SourceSpan>,
+                               int> = 0>
+    DiagnosticBuilder emit(DiagID id, First&& first, Rest&&... rest) {
         return emit_impl(id, SourceSpan{}, std::forward<First>(first),
                          std::forward<Rest>(rest)...);
     }
@@ -231,8 +225,7 @@ public:
      * @return Shared pointer to the attached emitter.
      */
     template <typename Emitter, typename... Args>
-    std::shared_ptr<Emitter> emplace_emitter(Args &&...args)
-    {
+    std::shared_ptr<Emitter> emplace_emitter(Args&&... args) {
         auto emitter = std::make_shared<Emitter>(std::forward<Args>(args)...);
         add_emitter(emitter);
         return emitter;
@@ -245,8 +238,9 @@ public:
      * @param[in] source_manager Source lookup used for excerpts.
      * @param[in,out] out Destination stream; must outlive the engine.
      */
-    void add_output(DiagnosticFormat format, const cora::core::SourceManager &source_manager,
-                    std::ostream &out);
+    void add_output(DiagnosticFormat format,
+                    const cora::core::SourceManager& source_manager,
+                    std::ostream& out);
 
     /// @brief Returns the number of attached emitters.
     [[nodiscard]] std::size_t emitter_count() const;
@@ -261,51 +255,45 @@ public:
 
     // ── Counters / summary ───────────────────────────────────────────────
     /// @brief Returns true when at least one error was accepted.
-    [[nodiscard]] bool has_errors() const noexcept
-    {
+    [[nodiscard]] bool has_errors() const noexcept {
         return error_count_.load(std::memory_order_relaxed) > 0;
     }
     /// @brief Returns the number of accepted errors.
-    [[nodiscard]] std::size_t error_count() const noexcept
-    {
+    [[nodiscard]] std::size_t error_count() const noexcept {
         return error_count_.load(std::memory_order_relaxed);
     }
     /// @brief Returns the number of accepted warnings.
-    [[nodiscard]] std::size_t warning_count() const noexcept
-    {
+    [[nodiscard]] std::size_t warning_count() const noexcept {
         return warning_count_.load(std::memory_order_relaxed);
     }
     /// @brief Returns the number of errors dropped by the error cap.
-    [[nodiscard]] std::size_t suppressed_error_count() const noexcept
-    {
+    [[nodiscard]] std::size_t suppressed_error_count() const noexcept {
         return suppressed_error_count_.load(std::memory_order_relaxed);
     }
     /// @brief Returns the number of diagnostics accepted for output.
-    [[nodiscard]] std::size_t reported_count() const noexcept
-    {
+    [[nodiscard]] std::size_t reported_count() const noexcept {
         return reported_count_.load(std::memory_order_relaxed);
     }
     /// @brief Returns the number of diagnostics filtered before output.
-    [[nodiscard]] std::size_t skipped_count() const noexcept
-    {
+    [[nodiscard]] std::size_t skipped_count() const noexcept {
         return skipped_count_.load(std::memory_order_relaxed);
     }
     /// @brief Returns true once the error cap was reached.
-    [[nodiscard]] bool limit_hit() const noexcept
-    {
+    [[nodiscard]] bool limit_hit() const noexcept {
         return limit_hit_.load(std::memory_order_relaxed);
     }
     /// @brief Returns true after `finish()` completed.
-    [[nodiscard]] bool finished() const noexcept
-    {
+    [[nodiscard]] bool finished() const noexcept {
         return finished_.load(std::memory_order_relaxed);
     }
     /// @brief Returns the number of diagnostics waiting to be flushed.
     [[nodiscard]] std::size_t buffered_count() const;
     /// @brief Returns the process exit code implied by the counters.
-    [[nodiscard]] int exit_code() const noexcept { return has_errors() ? 1 : 0; }
+    [[nodiscard]] int exit_code() const noexcept {
+        return has_errors() ? 1 : 0;
+    }
 
-private:
+   private:
     /**
      * @brief Creates a generic builder honoring severity policy.
      *
@@ -335,10 +323,8 @@ private:
      * @return Bound builder or an inactive builder.
      */
     template <typename... Args>
-    DiagnosticBuilder emit_impl(DiagID id, SourceSpan span, Args &&...args)
-    {
-        if (!is_enabled(id))
-        {
+    DiagnosticBuilder emit_impl(DiagID id, SourceSpan span, Args&&... args) {
+        if (!is_enabled(id)) {
             return DiagnosticBuilder{};
         }
         return make_builder(id, span,
@@ -353,26 +339,32 @@ private:
     /// @brief Flushes while `flush_mutex_` is held by the caller.
     void flush_locked();
 
-    DiagnosticConfig config_; ///< Policy, options, and per-ID overrides.
+    DiagnosticConfig config_;  ///< Policy, options, and per-ID overrides.
 
-    mutable std::mutex buffer_mutex_; ///< Guards `buffer_`.
-    std::vector<Diagnostic> buffer_; ///< Diagnostics awaiting the next flush.
+    mutable std::mutex buffer_mutex_;  ///< Guards `buffer_`.
+    std::vector<Diagnostic> buffer_;   ///< Diagnostics awaiting the next flush.
 
-    mutable std::mutex emitter_mutex_; ///< Guards `emitters_`.
-    std::vector<std::shared_ptr<DiagnosticEmitter>> emitters_; ///< Output fan-out.
+    mutable std::mutex emitter_mutex_;  ///< Guards `emitters_`.
+    std::vector<std::shared_ptr<DiagnosticEmitter>>
+        emitters_;  ///< Output fan-out.
 
-    std::mutex flush_mutex_; ///< Serializes concurrent flush/finish calls.
+    std::mutex flush_mutex_;  ///< Serializes concurrent flush/finish calls.
 
-    std::atomic<std::size_t> error_count_{0}; ///< Accepted errors.
-    std::atomic<std::size_t> warning_count_{0}; ///< Accepted warnings.
-    std::atomic<std::size_t> suppressed_error_count_{0}; ///< Errors dropped by the cap.
-    std::atomic<std::size_t> reported_count_{0}; ///< Diagnostics queued for output.
-    std::atomic<std::size_t> skipped_count_{0}; ///< Diagnostics filtered by policy.
-    std::atomic<bool> limit_hit_{false}; ///< True once the error cap is reached.
-    std::atomic<bool> limit_notice_added_{false}; ///< True after the notice is queued.
-    std::atomic<bool> finished_{false}; ///< True after `finish()`.
+    std::atomic<std::size_t> error_count_{0};    ///< Accepted errors.
+    std::atomic<std::size_t> warning_count_{0};  ///< Accepted warnings.
+    std::atomic<std::size_t> suppressed_error_count_{
+        0};  ///< Errors dropped by the cap.
+    std::atomic<std::size_t> reported_count_{
+        0};  ///< Diagnostics queued for output.
+    std::atomic<std::size_t> skipped_count_{
+        0};  ///< Diagnostics filtered by policy.
+    std::atomic<bool> limit_hit_{
+        false};  ///< True once the error cap is reached.
+    std::atomic<bool> limit_notice_added_{
+        false};                          ///< True after the notice is queued.
+    std::atomic<bool> finished_{false};  ///< True after `finish()`.
 };
 
-} // namespace cora::diag
+}  // namespace cora::diag
 
-#endif // CORA_DIAGNOSTIC_ENGINE_H
+#endif  // CORA_DIAGNOSTIC_ENGINE_H

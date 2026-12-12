@@ -6,8 +6,8 @@ BasedOnStyle: Google
 Standard: c++20
 Language: Cpp
 
-IndentWidth: 2
-TabWidth: 2
+IndentWidth: 4
+TabWidth: 4
 UseTab: Never
 ColumnLimit: 80
 
@@ -21,7 +21,7 @@ IncludeCategories:
     Priority: 1
   - Regex: '<catch2/.*\.hpp>'
     Priority: 2
-  - Regex: '^<(.+)>$'
+  - Regex: "^<(.+)>$"
     Priority: 3
 
 UseCRLF: false

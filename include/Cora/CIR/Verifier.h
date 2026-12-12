@@ -9,8 +9,7 @@
 
 #include <string>
 
-namespace cora::cir
-{
+namespace cora::cir {
 
 /**
  * @brief Validates CIR storage, instruction operands, types, and CFG edges.
@@ -21,7 +20,7 @@ namespace cora::cir
  * CFG validation then checks block reachability and terminator consistency.
  */
 class Verifier {
-public:
+   public:
     /**
      * @brief Verifies a complete CIR container.
      *
@@ -32,6 +31,6 @@ public:
     static bool verify(const CIR& cir, std::string& error);
 };
 
-} // namespace cora::cir
+}  // namespace cora::cir
 
-#endif // CORA_CIR_VERIFIER_H
+#endif  // CORA_CIR_VERIFIER_H

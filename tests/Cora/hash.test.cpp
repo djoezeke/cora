@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "CacheTestSupport.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -11,35 +12,28 @@
 #include <unordered_set>
 #include <vector>
 
-#include "CacheTestSupport.h"
-
-namespace
-{
-    /**
-     * @brief Builds the official BLAKE3 test-vector input pattern.
-     */
-    std::vector<std::uint8_t> pattern_input(std::size_t size)
-    {
-        std::vector<std::uint8_t> data(size);
-        for (std::size_t i = 0; i < size; ++i)
-        {
-            data[i] = static_cast<std::uint8_t>(i % 251);
-        }
-        return data;
+namespace {
+/**
+ * @brief Builds the official BLAKE3 test-vector input pattern.
+ */
+std::vector<std::uint8_t> pattern_input(std::size_t size) {
+    std::vector<std::uint8_t> data(size);
+    for (std::size_t i = 0; i < size; ++i) {
+        data[i] = static_cast<std::uint8_t>(i % 251);
     }
+    return data;
+}
 
-    /**
-     * @brief Returns a byte view over a string.
-     */
-    std::span<const std::uint8_t> bytes_of(std::string_view text)
-    {
-        return std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
-    }
-} // namespace
+/**
+ * @brief Returns a byte view over a string.
+ */
+std::span<const std::uint8_t> bytes_of(std::string_view text) {
+    return std::span<const std::uint8_t>(
+        reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
+}
+}  // namespace
 
-TEST_CASE("Hash value semantics", "[cache][hash]")
-{
+TEST_CASE("Hash value semantics", "[cache][hash]") {
     const cora::cache::Hash zero;
     CHECK(zero.is_zero());
     CHECK(zero.isZero());
@@ -49,11 +43,9 @@ TEST_CASE("Hash value semantics", "[cache][hash]")
     CHECK(zero.size() == cora::cache::Hash::SIZE);
     CHECK(zero.data() == zero.bytes.data());
     CHECK(std::all_of(zero.bytes.begin(), zero.bytes.end(),
-                      [](std::uint8_t byte)
-                      { return byte == 0; }));
+                      [](std::uint8_t byte) { return byte == 0; }));
 
-    const auto one =
-        cora::cache::Hash::from_hex(std::string(63, '0') + "1");
+    const auto one = cora::cache::Hash::from_hex(std::string(63, '0') + "1");
     REQUIRE(one.has_value());
     CHECK_FALSE(one->is_zero());
     CHECK(zero < *one);
@@ -63,8 +55,7 @@ TEST_CASE("Hash value semantics", "[cache][hash]")
     CHECK(zero != *one);
 }
 
-TEST_CASE("Hash hex conversion is strict and round-trips", "[cache][hash]")
-{
+TEST_CASE("Hash hex conversion is strict and round-trips", "[cache][hash]") {
     const std::string lower =
         "000102030405060708090a0b0c0d0e0f"
         "101112131415161718191a1b1c1d1e1f";
@@ -76,10 +67,8 @@ TEST_CASE("Hash hex conversion is strict and round-trips", "[cache][hash]")
     CHECK(parsed->bytes[31] == 0x1f);
 
     std::string upper = lower;
-    for (char &ch : upper)
-    {
-        if (ch >= 'a' && ch <= 'f')
-        {
+    for (char& ch : upper) {
+        if (ch >= 'a' && ch <= 'f') {
             ch = static_cast<char>(ch - 'a' + 'A');
         }
     }
@@ -109,8 +98,7 @@ TEST_CASE("Hash hex conversion is strict and round-trips", "[cache][hash]")
     CHECK_FALSE(cora::cache::Hash::from_hex(bad).has_value());
 }
 
-TEST_CASE("BLAKE3 known vectors", "[cache][hash][blake3]")
-{
+TEST_CASE("BLAKE3 known vectors", "[cache][hash][blake3]") {
     using cora::cache::hash_bytes;
 
     CHECK(hash_bytes(std::string_view{}).to_hex() ==
@@ -127,20 +115,17 @@ TEST_CASE("BLAKE3 known vectors", "[cache][hash][blake3]")
           "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444");
 }
 
-TEST_CASE("Hasher streaming matches single-shot hashing", "[cache][hasher]")
-{
+TEST_CASE("Hasher streaming matches single-shot hashing", "[cache][hasher]") {
     const std::vector<std::uint8_t> data = pattern_input(8193);
     const cora::cache::Hash expected =
         cora::cache::hash_bytes(std::span<const std::uint8_t>(data));
-    const std::array<std::size_t, 8> chunk_sizes{1, 63, 64, 65,
+    const std::array<std::size_t, 8> chunk_sizes{1,    63,   64,   65,
                                                  1023, 1024, 1025, 4096};
 
-    for (const std::size_t chunk_size : chunk_sizes)
-    {
+    for (const std::size_t chunk_size : chunk_sizes) {
         cora::cache::Hasher hasher;
         std::size_t offset = 0;
-        while (offset < data.size())
-        {
+        while (offset < data.size()) {
             const std::size_t count =
                 std::min(chunk_size, data.size() - offset);
             hasher.update(
@@ -153,8 +138,7 @@ TEST_CASE("Hasher streaming matches single-shot hashing", "[cache][hasher]")
     cora::cache::Hasher irregular;
     std::size_t offset = 0;
     std::size_t step = 1;
-    while (offset < data.size())
-    {
+    while (offset < data.size()) {
         const std::size_t count = std::min(step, data.size() - offset);
         irregular.update(
             std::span<const std::uint8_t>(data.data() + offset, count));
@@ -164,8 +148,7 @@ TEST_CASE("Hasher streaming matches single-shot hashing", "[cache][hasher]")
     CHECK(irregular.finalize() == expected);
 }
 
-TEST_CASE("Hasher raw byte overloads agree", "[cache][hasher]")
-{
+TEST_CASE("Hasher raw byte overloads agree", "[cache][hasher]") {
     const std::array<std::uint8_t, 5> bytes{1, 2, 3, 4, 5};
     const cora::cache::Hash expected =
         cora::cache::hash_bytes(std::span<const std::uint8_t>(bytes));
@@ -192,8 +175,7 @@ TEST_CASE("Hasher raw byte overloads agree", "[cache][hasher]")
           cora::cache::hash_bytes(std::string_view{}));
 }
 
-TEST_CASE("Hasher integer updates use little-endian", "[cache][hasher]")
-{
+TEST_CASE("Hasher integer updates use little-endian", "[cache][hasher]") {
     const std::array<std::uint8_t, 1> u8_le{0xab};
     cora::cache::Hasher u8_hasher;
     u8_hasher.update_u8(0xab);
@@ -234,16 +216,14 @@ TEST_CASE("Hasher integer updates use little-endian", "[cache][hasher]")
     CHECK(hash_update.finalize() == bytes_update.finalize());
 }
 
-TEST_CASE("Hasher reset and domain separation", "[cache][hasher]")
-{
+TEST_CASE("Hasher reset and domain separation", "[cache][hasher]") {
     constexpr std::string_view context =
         "BLAKE3 2019-12-27 16:29:52 test vectors context";
     const cora::cache::Hash empty_derived =
         cora::cache::derive_key(context, std::string_view{});
     CHECK(empty_derived.to_hex() ==
           "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
-    CHECK(empty_derived !=
-          cora::cache::hash_bytes(std::string_view{}));
+    CHECK(empty_derived != cora::cache::hash_bytes(std::string_view{}));
 
     CHECK(cora::cache::derive_key("cora-k-cir-v1", "abc") !=
           cora::cache::derive_key("cora-iface-v1", "abc"));
@@ -263,15 +243,14 @@ TEST_CASE("Hasher reset and domain separation", "[cache][hasher]")
     const std::vector<std::uint8_t> data = pattern_input(4096);
     cora::cache::Hasher chunked = cora::cache::Hasher::derive(context);
     chunked.update(std::span<const std::uint8_t>(data.data(), 1000));
-    chunked.update(std::span<const std::uint8_t>(data.data() + 1000,
-                                                 data.size() - 1000));
-    CHECK(chunked.finalize() ==
-          cora::cache::derive_key(context,
-                                  std::span<const std::uint8_t>(data)));
+    chunked.update(
+        std::span<const std::uint8_t>(data.data() + 1000, data.size() - 1000));
+    CHECK(
+        chunked.finalize() ==
+        cora::cache::derive_key(context, std::span<const std::uint8_t>(data)));
 }
 
-TEST_CASE("hash_file streams file contents", "[cache][hash][file]")
-{
+TEST_CASE("hash_file streams file contents", "[cache][hash][file]") {
     cora::test::TempDir directory;
     const std::filesystem::path path = directory / "data.bin";
     const std::string content(200000, 'x');
@@ -286,8 +265,7 @@ TEST_CASE("hash_file streams file contents", "[cache][hash][file]")
     CHECK_FALSE(cora::cache::hash_file(directory.path()).has_value());
 }
 
-TEST_CASE("std::hash supports Hash containers", "[cache][hash]")
-{
+TEST_CASE("std::hash supports Hash containers", "[cache][hash]") {
     std::unordered_set<cora::cache::Hash> values;
     const cora::cache::Hash digest = cora::cache::hash_bytes("abc");
     values.insert(digest);

@@ -10,8 +10,7 @@
 #include <string_view>
 
 /** @brief Diagnostic construction, classification, and reporting. */
-namespace cora::diag
-{
+namespace cora::diag {
 
 /// Cold-path parser for clang-style diagnostic flags.
 ///
@@ -24,15 +23,14 @@ namespace cora::diag
 ///
 /// The parser mutates the engine's configuration only; it does not report
 /// diagnostics itself except for unknown-option warnings.
-class FlagParser
-{
-public:
+class FlagParser {
+   public:
     /**
      * @brief Creates a parser bound to `engine`.
      *
      * @param[in,out] engine Engine whose configuration is updated.
      */
-    explicit FlagParser(DiagnosticEngine &engine) : engine_(engine) {}
+    explicit FlagParser(DiagnosticEngine& engine) : engine_(engine) {}
 
     /**
      * @brief Parses one command-line token.
@@ -56,7 +54,7 @@ public:
      */
     void parse_fdiagnostic(std::string_view flag);
 
-private:
+   private:
     /**
      * @brief Reports an unknown warning name.
      *
@@ -70,9 +68,10 @@ private:
      */
     void warn_unknown_diagnostic(std::string_view flag);
 
-    DiagnosticEngine &engine_; ///< Borrowed engine whose configuration is updated.
+    DiagnosticEngine&
+        engine_;  ///< Borrowed engine whose configuration is updated.
 };
 
-} // namespace cora::diag
+}  // namespace cora::diag
 
-#endif // CORA_DIAGNOSTIC_FLAGPARSER_H
+#endif  // CORA_DIAGNOSTIC_FLAGPARSER_H

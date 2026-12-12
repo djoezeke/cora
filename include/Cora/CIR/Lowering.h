@@ -7,23 +7,20 @@
 #include <stdexcept>
 #include <string>
 
-namespace cora::cir
-{
-    class LoweringError : public std::runtime_error
-    {
-    public:
-        using std::runtime_error::runtime_error;
-    };
+namespace cora::cir {
+class LoweringError : public std::runtime_error {
+   public:
+    using std::runtime_error::runtime_error;
+};
 
-    class Lowerer
-    {
-    public:
-        Lowerer(const ast::AST &ast, CIR &cir, support::InternPool *pool = nullptr);
-        void lower();
+class Lowerer {
+   public:
+    Lowerer(const ast::AST& ast, CIR& cir, support::InternPool* pool = nullptr);
+    void lower();
 
-    private:
-        const ast::AST &ast_;
-        CIR &cir_;
-        support::InternPool *pool_ = nullptr;
-    };
-} // namespace cora::cir
+   private:
+    const ast::AST& ast_;
+    CIR& cir_;
+    support::InternPool* pool_ = nullptr;
+};
+}  // namespace cora::cir

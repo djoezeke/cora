@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "CacheTestSupport.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -11,55 +12,44 @@
 #include <string_view>
 #include <vector>
 
-#include "CacheTestSupport.h"
+namespace {
+/**
+ * @brief Returns a byte view over a string.
+ */
+std::span<const std::uint8_t> bytes_of(std::string_view text) {
+    return std::span<const std::uint8_t>(
+        reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
+}
 
-namespace
-{
-    /**
-     * @brief Returns a byte view over a string.
-     */
-    std::span<const std::uint8_t> bytes_of(std::string_view text)
-    {
-        return std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
+/**
+ * @brief Enables hook recording for a test and restores it afterwards.
+ */
+class HookRecording {
+   public:
+    HookRecording() {
+        cora::support::set_fsync_hook_recording(true);
+        cora::support::reset_fsync_hook_stats();
     }
 
-    /**
-     * @brief Enables hook recording for a test and restores it afterwards.
-     */
-    class HookRecording
-    {
-    public:
-        HookRecording()
-        {
-            cora::support::set_fsync_hook_recording(true);
-            cora::support::reset_fsync_hook_stats();
-        }
+    ~HookRecording() { cora::support::set_fsync_hook_recording(false); }
 
-        ~HookRecording()
-        {
-            cora::support::set_fsync_hook_recording(false);
-        }
+    HookRecording(const HookRecording&) = delete;
+    HookRecording& operator=(const HookRecording&) = delete;
+    HookRecording(HookRecording&&) = delete;
+    HookRecording& operator=(HookRecording&&) = delete;
+};
 
-        HookRecording(const HookRecording &) = delete;
-        HookRecording &operator=(const HookRecording &) = delete;
-        HookRecording(HookRecording &&) = delete;
-        HookRecording &operator=(HookRecording &&) = delete;
-    };
+/**
+ * @brief Returns true when `name` appears in the hook event log.
+ */
+bool has_event(const cora::support::FsyncHookStats& stats,
+               std::string_view name) {
+    return std::find(stats.events.begin(), stats.events.end(), name) !=
+           stats.events.end();
+}
+}  // namespace
 
-    /**
-     * @brief Returns true when `name` appears in the hook event log.
-     */
-    bool has_event(const cora::support::FsyncHookStats &stats,
-                   std::string_view name)
-    {
-        return std::find(stats.events.begin(), stats.events.end(), name) !=
-               stats.events.end();
-    }
-} // namespace
-
-TEST_CASE("write_file_durable creates and syncs files", "[cache][fsync]")
-{
+TEST_CASE("write_file_durable creates and syncs files", "[cache][fsync]") {
     cora::test::TempDir directory;
     HookRecording recording;
 
@@ -74,14 +64,12 @@ TEST_CASE("write_file_durable creates and syncs files", "[cache][fsync]")
     CHECK(has_event(stats, "file_sync"));
 
     const std::filesystem::path empty = directory / "empty.bin";
-    cora::support::write_file_durable(empty,
-                                      std::span<const std::uint8_t>{});
+    cora::support::write_file_durable(empty, std::span<const std::uint8_t>{});
     CHECK(std::filesystem::file_size(empty) == 0);
 }
 
 TEST_CASE("durable_rename commits atomically and syncs the directory",
-          "[cache][fsync]")
-{
+          "[cache][fsync]") {
     cora::test::TempDir directory;
     const std::filesystem::path staged = directory / "t/item.tmp";
     const std::filesystem::path final_path = directory / "final.bin";
@@ -116,16 +104,14 @@ TEST_CASE("durable_rename commits atomically and syncs the directory",
 #endif
 }
 
-TEST_CASE("fsync helpers flush files and directories", "[cache][fsync]")
-{
+TEST_CASE("fsync helpers flush files and directories", "[cache][fsync]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "file.bin";
     cora::test::write_text(file, "flush");
 
     HookRecording recording;
     cora::support::fsync_dir(directory.path());
-    cora::support::FsyncHookStats stats =
-        cora::support::get_fsync_hook_stats();
+    cora::support::FsyncHookStats stats = cora::support::get_fsync_hook_stats();
     CHECK(stats.fsync_dir_calls >= 1);
     CHECK(has_event(stats, "fsync_dir"));
 
@@ -147,8 +133,7 @@ TEST_CASE("fsync helpers flush files and directories", "[cache][fsync]")
 #endif
 }
 
-TEST_CASE("read_file_bytes reports read errors", "[cache][fsync]")
-{
+TEST_CASE("read_file_bytes reports read errors", "[cache][fsync]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "data.bin";
     const std::string content = "abcdef";
@@ -165,8 +150,7 @@ TEST_CASE("read_file_bytes reports read errors", "[cache][fsync]")
                     cora::support::CacheError);
 }
 
-TEST_CASE("read_file_chunks streams bounded chunks", "[cache][fsync]")
-{
+TEST_CASE("read_file_chunks streams bounded chunks", "[cache][fsync]") {
     cora::test::TempDir directory;
     const std::filesystem::path file = directory / "large.bin";
     const std::string content(200000, 'q');
@@ -175,9 +159,7 @@ TEST_CASE("read_file_chunks streams bounded chunks", "[cache][fsync]")
     std::size_t total = 0;
     std::size_t chunks = 0;
     cora::support::read_file_chunks(
-        file,
-        [&total, &chunks](std::span<const std::uint8_t> chunk)
-        {
+        file, [&total, &chunks](std::span<const std::uint8_t> chunk) {
             CHECK(chunk.size() <= 65536);
             total += chunk.size();
             ++chunks;
@@ -185,12 +167,10 @@ TEST_CASE("read_file_chunks streams bounded chunks", "[cache][fsync]")
     CHECK(total == content.size());
     CHECK(chunks > 1);
 
-    cora::support::read_file_chunks(
-        file, [](std::span<const std::uint8_t>) {});
+    cora::support::read_file_chunks(file, [](std::span<const std::uint8_t>) {});
 }
 
-TEST_CASE("durable writes report directory failures", "[cache][fsync]")
-{
+TEST_CASE("durable writes report directory failures", "[cache][fsync]") {
     cora::test::TempDir directory;
     const std::filesystem::path blocker = directory / "blocker";
     cora::test::write_text(blocker, "not a directory");
@@ -199,8 +179,7 @@ TEST_CASE("durable writes report directory failures", "[cache][fsync]")
         cora::support::write_file_durable(blocker / "child", bytes_of("x")),
         cora::support::CacheError);
 
-    CHECK_THROWS_AS(
-        cora::support::durable_rename(directory / "missing.tmp",
-                                      directory / "final.bin"),
-        cora::support::CacheError);
+    CHECK_THROWS_AS(cora::support::durable_rename(directory / "missing.tmp",
+                                                  directory / "final.bin"),
+                    cora::support::CacheError);
 }

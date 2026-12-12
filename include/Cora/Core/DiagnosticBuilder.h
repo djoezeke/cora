@@ -18,10 +18,9 @@
 #include <utility>
 
 /** @brief Diagnostic construction, classification, and reporting. */
-namespace cora::diag
-{
+namespace cora::diag {
 
-class DiagnosticEngine; ///< Submission sink; see DiagnosticEngine.h.
+class DiagnosticEngine;  ///< Submission sink; see DiagnosticEngine.h.
 
 /// Stack-only fluent builder with automatic RAII submission.
 ///
@@ -35,9 +34,8 @@ class DiagnosticEngine; ///< Submission sink; see DiagnosticEngine.h.
 ///
 /// The diagnostic is submitted when the builder goes out of scope. Call
 /// `emit()` to submit early, or `cancel()` to suppress it.
-class DiagnosticBuilder
-{
-public:
+class DiagnosticBuilder {
+   public:
     /// @brief Creates an inactive builder.
     DiagnosticBuilder() = default;
 
@@ -50,7 +48,7 @@ public:
      * @param[in] message Human-readable message.
      * @param[in] code Optional stable code.
      */
-    DiagnosticBuilder(DiagnosticEngine *engine, Severity severity,
+    DiagnosticBuilder(DiagnosticEngine* engine, Severity severity,
                       std::string_view message, std::string_view code = {});
     /**
      * @brief Creates a builder around an already materialized diagnostic.
@@ -59,20 +57,22 @@ public:
      *        builder.
      * @param[in] diagnostic Diagnostic to submit.
      */
-    DiagnosticBuilder(DiagnosticEngine *engine, Diagnostic diagnostic);
+    DiagnosticBuilder(DiagnosticEngine* engine, Diagnostic diagnostic);
 
     /// @brief Submits the diagnostic when still active.
     ~DiagnosticBuilder();
 
-    DiagnosticBuilder(const DiagnosticBuilder &) = delete; ///< Builders are unique owners.
-    DiagnosticBuilder &operator=(const DiagnosticBuilder &) = delete; ///< Builders are unique owners.
+    DiagnosticBuilder(const DiagnosticBuilder&) =
+        delete;  ///< Builders are unique owners.
+    DiagnosticBuilder& operator=(const DiagnosticBuilder&) =
+        delete;  ///< Builders are unique owners.
 
     /**
      * @brief Transfers pending state from `other`.
      *
      * @param[in,out] other Builder left inactive and unbound.
      */
-    DiagnosticBuilder(DiagnosticBuilder &&other) noexcept;
+    DiagnosticBuilder(DiagnosticBuilder&& other) noexcept;
     /**
      * @brief Replaces this builder's state with `other`'s.
      *
@@ -81,20 +81,21 @@ public:
      * @param[in,out] other Builder left inactive and unbound.
      * @return `*this`.
      */
-    DiagnosticBuilder &operator=(DiagnosticBuilder &&other) noexcept;
+    DiagnosticBuilder& operator=(DiagnosticBuilder&& other) noexcept;
 
     /// @brief Returns true when methods still mutate and submission is pending.
-    [[nodiscard]] bool active() const noexcept
-    {
+    [[nodiscard]] bool active() const noexcept {
         return engine_ != nullptr && !cancelled_ && !emitted_;
     }
     /// @brief Returns `active()`.
     explicit operator bool() const noexcept { return active(); }
 
     /// @brief Returns the accumulated diagnostic.
-    [[nodiscard]] const Diagnostic &diagnostic() const noexcept { return diagnostic_; }
+    [[nodiscard]] const Diagnostic& diagnostic() const noexcept {
+        return diagnostic_;
+    }
     /// @brief Returns the accumulated diagnostic for mutation.
-    [[nodiscard]] Diagnostic &diagnostic() noexcept { return diagnostic_; }
+    [[nodiscard]] Diagnostic& diagnostic() noexcept { return diagnostic_; }
 
     /**
      * @brief Replaces the stable code when active.
@@ -102,10 +103,8 @@ public:
      * @param[in] value New code.
      * @return `*this`.
      */
-    DiagnosticBuilder &code(std::string_view value)
-    {
-        if (active())
-        {
+    DiagnosticBuilder& code(std::string_view value) {
+        if (active()) {
             diagnostic_.set_code(value);
         }
         return *this;
@@ -117,10 +116,8 @@ public:
      * @param[in] value New message.
      * @return `*this`.
      */
-    DiagnosticBuilder &message(std::string_view value)
-    {
-        if (active())
-        {
+    DiagnosticBuilder& message(std::string_view value) {
+        if (active()) {
             diagnostic_.set_message(value);
         }
         return *this;
@@ -133,10 +130,9 @@ public:
      * @param[in] label_message Optional label text.
      * @return `*this`.
      */
-    DiagnosticBuilder &primary(SourceSpan span, std::string_view label_message = {})
-    {
-        if (active() && span.is_valid())
-        {
+    DiagnosticBuilder& primary(SourceSpan span,
+                               std::string_view label_message = {}) {
+        if (active() && span.is_valid()) {
             diagnostic_.add_label(span, label_message, LabelStyle::Primary);
         }
         return *this;
@@ -149,10 +145,9 @@ public:
      * @param[in] label_message Optional label text.
      * @return `*this`.
      */
-    DiagnosticBuilder &secondary(SourceSpan span, std::string_view label_message = {})
-    {
-        if (active() && span.is_valid())
-        {
+    DiagnosticBuilder& secondary(SourceSpan span,
+                                 std::string_view label_message = {}) {
+        if (active() && span.is_valid()) {
             diagnostic_.add_label(span, label_message, LabelStyle::Secondary);
         }
         return *this;
@@ -166,11 +161,10 @@ public:
      * @param[in] style Rendering style.
      * @return `*this`.
      */
-    DiagnosticBuilder &label(SourceSpan span, std::string_view label_message = {},
-                             LabelStyle style = LabelStyle::Primary)
-    {
-        if (active() && span.is_valid())
-        {
+    DiagnosticBuilder& label(SourceSpan span,
+                             std::string_view label_message = {},
+                             LabelStyle style = LabelStyle::Primary) {
+        if (active() && span.is_valid()) {
             diagnostic_.add_label(span, label_message, style);
         }
         return *this;
@@ -182,10 +176,8 @@ public:
      * @param[in] note_message Note text.
      * @return `*this`.
      */
-    DiagnosticBuilder &note(std::string_view note_message)
-    {
-        if (active())
-        {
+    DiagnosticBuilder& note(std::string_view note_message) {
+        if (active()) {
             diagnostic_.add_hint(note_message);
         }
         return *this;
@@ -197,10 +189,8 @@ public:
      * @param[in] hint_message Hint text.
      * @return `*this`.
      */
-    DiagnosticBuilder &hint(std::string_view hint_message)
-    {
-        if (active())
-        {
+    DiagnosticBuilder& hint(std::string_view hint_message) {
+        if (active()) {
             diagnostic_.add_hint(hint_message);
         }
         return *this;
@@ -212,10 +202,8 @@ public:
      * @param[in] help_message Help text without the prefix.
      * @return `*this`.
      */
-    DiagnosticBuilder &help(std::string_view help_message)
-    {
-        if (active())
-        {
+    DiagnosticBuilder& help(std::string_view help_message) {
+        if (active()) {
             std::string text("help: ");
             text.append(help_message.data(), help_message.size());
             diagnostic_.add_hint(text);
@@ -232,13 +220,13 @@ public:
      * @param[in] applicability Safety class.
      * @return `*this`.
      */
-    DiagnosticBuilder &suggest(
-        SourceSpan span, std::string_view replacement, std::string_view message = {},
-        Applicability applicability = Applicability::MachineApplicable)
-    {
-        if (active() && span.is_valid())
-        {
-            diagnostic_.add_suggestion(span, replacement, message, applicability);
+    DiagnosticBuilder& suggest(
+        SourceSpan span, std::string_view replacement,
+        std::string_view message = {},
+        Applicability applicability = Applicability::MachineApplicable) {
+        if (active() && span.is_valid()) {
+            diagnostic_.add_suggestion(span, replacement, message,
+                                       applicability);
         }
         return *this;
     }
@@ -252,10 +240,10 @@ public:
      * @param[in] applicability Safety class.
      * @return `*this`.
      */
-    DiagnosticBuilder &fix(
-        SourceSpan span, std::string_view replacement, std::string_view message = {},
-        Applicability applicability = Applicability::MachineApplicable)
-    {
+    DiagnosticBuilder& fix(
+        SourceSpan span, std::string_view replacement,
+        std::string_view message = {},
+        Applicability applicability = Applicability::MachineApplicable) {
         return suggest(span, replacement, message, applicability);
     }
 
@@ -267,13 +255,14 @@ public:
     /// Submit early. Safe to call multiple times; only the first call reports.
     void emit();
 
-private:
-    DiagnosticEngine *engine_ = nullptr; ///< Submission sink; null means inactive.
-    Diagnostic diagnostic_; ///< Diagnostic under construction.
-    bool cancelled_ = false; ///< True after `cancel()`.
-    bool emitted_ = false; ///< True after the first submission.
+   private:
+    DiagnosticEngine* engine_ =
+        nullptr;              ///< Submission sink; null means inactive.
+    Diagnostic diagnostic_;   ///< Diagnostic under construction.
+    bool cancelled_ = false;  ///< True after `cancel()`.
+    bool emitted_ = false;    ///< True after the first submission.
 };
 
-} // namespace cora::diag
+}  // namespace cora::diag
 
-#endif // CORA_DIAGNOSTIC_BUILDER_H
+#endif  // CORA_DIAGNOSTIC_BUILDER_H

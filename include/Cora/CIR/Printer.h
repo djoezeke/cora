@@ -9,28 +9,26 @@
 
 #include <ostream>
 
-namespace cora::cir
-{
+namespace cora::cir {
 
+/**
+ * @brief Renders CIR instructions and metadata as indented text.
+ *
+ * The printer is stateless and never mutates the representation. Output
+ * includes instruction indices, opcode names, decoded operands, resolved
+ * source locations, and function/block nesting.
+ */
+class Printer {
+   public:
     /**
-     * @brief Renders CIR instructions and metadata as indented text.
+     * @brief Writes a textual dump of `cir` to `os`.
      *
-     * The printer is stateless and never mutates the representation. Output
-     * includes instruction indices, opcode names, decoded operands, resolved
-     * source locations, and function/block nesting.
+     * @param[in] cir Representation to render.
+     * @param[in,out] os Destination stream.
      */
-    class Printer
-    {
-    public:
-        /**
-         * @brief Writes a textual dump of `cir` to `os`.
-         *
-         * @param[in] cir Representation to render.
-         * @param[in,out] os Destination stream.
-         */
-        static void print(const CIR &cir, std::ostream &os);
-    };
+    static void print(const CIR& cir, std::ostream& os);
+};
 
-} // namespace cora::cir
+}  // namespace cora::cir
 
-#endif // CORA_CIR_PRINTER_H
+#endif  // CORA_CIR_PRINTER_H

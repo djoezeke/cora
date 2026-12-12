@@ -9,8 +9,7 @@
 
 #include <ostream>
 
-namespace cora::ast
-{
+namespace cora::ast {
 
 /**
  * @brief Renders an AST as an indented tree with node tags and token text.
@@ -18,7 +17,7 @@ namespace cora::ast
  * The printer is stateless and read-only; it does not resolve names or types.
  */
 class Printer {
-public:
+   public:
     /**
      * @brief Writes a textual dump of `ast` to `os`.
      *
@@ -28,6 +27,6 @@ public:
     static void print(const AST& ast, std::ostream& os);
 };
 
-} // namespace cora::ast
+}  // namespace cora::ast
 
-#endif // CORA_AST_PRINTER_H
+#endif  // CORA_AST_PRINTER_H

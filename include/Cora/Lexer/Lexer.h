@@ -17,131 +17,125 @@
 #include <cstdint>
 #include <string_view>
 
-namespace cora::lexer
-{
+namespace cora::lexer {
+
+/**
+ * @brief Single-pass, allocation-free lexer over one source buffer.
+ *
+ * The scanner owns no source bytes and performs no heap allocation while
+ * producing a token. Its only mutable state is the byte cursor, so
+ * independent instances may run concurrently.
+ *
+ * The scanner is a state machine in the dataflow sense: the next token is
+ * a pure function of `(source, cursor, config)`. It does not retain
+ * partially scanned tokens between calls and it never backtracks.
+ *
+ * @note Source buffers are limited to 4 GiB because token locations are
+ *       32-bit.
+ */
+class Lexer final {
+   public:
+    /**
+     * @brief Creates a lexer over `source`.
+     *
+     * @param[in] source Source bytes; must outlive the lexer.
+     * @param[in] config Lexer policy.
+     */
+    explicit Lexer(std::string_view source, Config config = {}) noexcept
+        : m_source(source), m_config(config), m_pos(0) {}
 
     /**
-     * @brief Single-pass, allocation-free lexer over one source buffer.
+     * @brief Scans and returns the next token.
      *
-     * The scanner owns no source bytes and performs no heap allocation while
-     * producing a token. Its only mutable state is the byte cursor, so
-     * independent instances may run concurrently.
+     * Returns `T_EOF` once the buffer is exhausted; subsequent calls keep
+     * returning `T_EOF`. The returned token borrows no memory and remains
+     * valid independently of the lexer.
      *
-     * The scanner is a state machine in the dataflow sense: the next token is
-     * a pure function of `(source, cursor, config)`. It does not retain
-     * partially scanned tokens between calls and it never backtracks.
-     *
-     * @note Source buffers are limited to 4 GiB because token locations are
-     *       32-bit.
+     * @return Next token, including trivia and error tokens.
      */
-    class Lexer final
-    {
-    public:
-        /**
-         * @brief Creates a lexer over `source`.
-         *
-         * @param[in] source Source bytes; must outlive the lexer.
-         * @param[in] config Lexer policy.
-         */
-        explicit Lexer(std::string_view source, Config config = {}) noexcept
-            : m_source(source), m_config(config), m_pos(0)
-        {
-        }
+    [[nodiscard]] Token next() noexcept;
 
-        /**
-         * @brief Scans and returns the next token.
-         *
-         * Returns `T_EOF` once the buffer is exhausted; subsequent calls keep
-         * returning `T_EOF`. The returned token borrows no memory and remains
-         * valid independently of the lexer.
-         *
-         * @return Next token, including trivia and error tokens.
-         */
-        [[nodiscard]] Token next() noexcept;
+    /**
+     * @brief Scans the remaining source into an owning token list.
+     *
+     * @return All tokens through the terminating `T_EOF`.
+     */
+    [[nodiscard]] TokenList<> lex();
 
-        /**
-         * @brief Scans the remaining source into an owning token list.
-         *
-         * @return All tokens through the terminating `T_EOF`.
-         */
-        [[nodiscard]] TokenList<> lex();
+    /**
+     * @brief Rewinds the scanner to the first byte.
+     *
+     * @note The source view and configuration are retained.
+     */
+    void reset() noexcept { m_pos = 0; }
 
-        /**
-         * @brief Rewinds the scanner to the first byte.
-         *
-         * @note The source view and configuration are retained.
-         */
-        void reset() noexcept
-        {
-            m_pos = 0;
-        }
+    /// @brief Returns the byte offset of the next unscanned character.
+    [[nodiscard]] std::size_t position() const noexcept { return m_pos; }
 
-        /// @brief Returns the byte offset of the next unscanned character.
-        [[nodiscard]] std::size_t position() const noexcept { return m_pos; }
+    /// @brief Returns the borrowed source buffer.
+    [[nodiscard]] std::string_view source() const noexcept { return m_source; }
 
-        /// @brief Returns the borrowed source buffer.
-        [[nodiscard]] std::string_view source() const noexcept { return m_source; }
+    /// @brief Returns the active lexer policy.
+    [[nodiscard]] Config config() const noexcept { return m_config; }
 
-        /// @brief Returns the active lexer policy.
-        [[nodiscard]] Config config() const noexcept { return m_config; }
+   private:
+    /**
+     * @brief Dispatches on the current character and scans one token.
+     *
+     * @return Scanned token.
+     */
+    [[nodiscard]] Token scanToken() noexcept;
 
-    private:
-        /**
-         * @brief Dispatches on the current character and scans one token.
-         *
-         * @return Scanned token.
-         */
-        [[nodiscard]] Token scanToken() noexcept;
+    /**
+     * @brief Builds a token from `start` through the current cursor.
+     *
+     * @param[in] tag Token category.
+     * @param[in] start Byte offset where the token began.
+     * @return Token with a half-open source range.
+     */
+    [[nodiscard]] Token makeToken(Token::Tag tag,
+                                  std::size_t start) const noexcept;
 
-        /**
-         * @brief Builds a token from `start` through the current cursor.
-         *
-         * @param[in] tag Token category.
-         * @param[in] start Byte offset where the token began.
-         * @return Token with a half-open source range.
-         */
-        [[nodiscard]] Token makeToken(Token::Tag tag, std::size_t start) const noexcept;
+    /**
+     * @brief Skips whitespace and comments.
+     *
+     * @param[out] documentation Documentation comment collected while
+     *        skipping trivia, or `T_EOF` when none was seen.
+     * @return True when a documentation comment was collected.
+     */
+    [[nodiscard]] bool skipTrivia(Token& documentation) noexcept;
 
-        /**
-         * @brief Skips whitespace and comments.
-         *
-         * @param[out] documentation Documentation comment collected while
-         *        skipping trivia, or `T_EOF` when none was seen.
-         * @return True when a documentation comment was collected.
-         */
-        [[nodiscard]] bool skipTrivia(Token &documentation) noexcept;
+    /**
+     * @brief Scans a string or character literal.
+     *
+     * @param[in] quote Opening quote character.
+     * @param[in] start Byte offset of the opening quote.
+     * @return Literal or error token.
+     */
+    [[nodiscard]] Token scanString(char quote, std::size_t start) noexcept;
 
-        /**
-         * @brief Scans a string or character literal.
-         *
-         * @param[in] quote Opening quote character.
-         * @param[in] start Byte offset of the opening quote.
-         * @return Literal or error token.
-         */
-        [[nodiscard]] Token scanString(char quote, std::size_t start) noexcept;
+    /**
+     * @brief Scans a numeric literal.
+     *
+     * @param[in] start Byte offset of the first digit.
+     * @return Numeric literal or error token.
+     */
+    [[nodiscard]] Token scanNumber(std::size_t start) noexcept;
 
-        /**
-         * @brief Scans a numeric literal.
-         *
-         * @param[in] start Byte offset of the first digit.
-         * @return Numeric literal or error token.
-         */
-        [[nodiscard]] Token scanNumber(std::size_t start) noexcept;
+    /**
+     * @brief Scans an identifier or keyword.
+     *
+     * @param[in] start Byte offset of the first identifier character.
+     * @return Identifier, keyword, or error token.
+     */
+    [[nodiscard]] Token scanIdentifier(std::size_t start) noexcept;
 
-        /**
-         * @brief Scans an identifier or keyword.
-         *
-         * @param[in] start Byte offset of the first identifier character.
-         * @return Identifier, keyword, or error token.
-         */
-        [[nodiscard]] Token scanIdentifier(std::size_t start) noexcept;
+   private:
+    std::string_view m_source;  ///< Borrowed source buffer.
+    Config m_config;            ///< Lexer policy.
+    std::size_t m_pos;          ///< Current byte offset.
+};
 
-    private:
-        std::string_view m_source; ///< Borrowed source buffer.
-        Config m_config;           ///< Lexer policy.
-        std::size_t m_pos;         ///< Current byte offset.
-    };
+}  // namespace cora::lexer
 
-} // namespace cora::lexer
-
-#endif // CORA_LEXER_LEXER_H
+#endif  // CORA_LEXER_LEXER_H

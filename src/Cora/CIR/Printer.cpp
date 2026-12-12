@@ -13,81 +13,67 @@
 #include <iomanip>
 #include <ostream>
 
-namespace cora::cir
-{
-    namespace
-    {
-        /**
-         * @brief Prints an instruction reference as `%N` or `void`.
-         *
-         * @param[in,out] out Destination stream.
-         * @param[in] index Instruction index, or `UINT32_MAX` for none.
-         */
-        void print_ref(std::ostream &out, uint32_t index)
-        {
-            if (index == UINT32_MAX)
-            {
-                out << "void";
-            }
-            else
-            {
-                out << '%' << index;
-            }
+namespace cora::cir {
+namespace {
+/**
+ * @brief Prints an instruction reference as `%N` or `void`.
+ *
+ * @param[in,out] out Destination stream.
+ * @param[in] index Instruction index, or `UINT32_MAX` for none.
+ */
+void print_ref(std::ostream& out, uint32_t index) {
+    if (index == UINT32_MAX) {
+        out << "void";
+    } else {
+        out << '%' << index;
+    }
+}
+
+/**
+ * @brief Prints a quoted string from the CIR string pool.
+ *
+ * @param[in,out] out Destination stream.
+ * @param[in] cir Representation owning the string pool.
+ * @param[in] offset Offset into the string pool.
+ */
+void print_string(std::ostream& out, const CIR& cir, uint32_t offset) {
+    out << std::quoted(cir.null_terminated_string(offset));
+}
+
+/**
+ * @brief Prints a comma-separated list of instruction references.
+ *
+ * @param[in,out] out Destination stream.
+ * @param[in] cir Representation owning the extra payload table.
+ * @param[in] start First payload index.
+ * @param[in] count Number of references to print.
+ */
+void print_ref_list(std::ostream& out, const CIR& cir, uint32_t start,
+                    uint32_t count) {
+    for (uint32_t item = 0; item < count; ++item) {
+        if (item != 0) {
+            out << ", ";
         }
+        print_ref(out, cir.extra[start + item]);
+    }
+}
+}  // namespace
 
-        /**
-         * @brief Prints a quoted string from the CIR string pool.
-         *
-         * @param[in,out] out Destination stream.
-         * @param[in] cir Representation owning the string pool.
-         * @param[in] offset Offset into the string pool.
-         */
-        void print_string(std::ostream &out, const CIR &cir, uint32_t offset)
-        {
-            out << std::quoted(cir.null_terminated_string(offset));
-        }
+void Printer::print(const CIR& cir, std::ostream& out) {
+    out << "; CIR\n";
+    for (std::size_t index = 0; index < cir.size(); ++index) {
+        const InstRef ref = InstRef::make(static_cast<uint32_t>(index));
+        const Inst::Tag tag = cir.tag(ref);
+        const uint64_t data = cir.data_of(ref);
+        const uint32_t first = static_cast<uint32_t>(data);
+        const uint32_t second = static_cast<uint32_t>(data >> 32);
 
-        /**
-         * @brief Prints a comma-separated list of instruction references.
-         *
-         * @param[in,out] out Destination stream.
-         * @param[in] cir Representation owning the extra payload table.
-         * @param[in] start First payload index.
-         * @param[in] count Number of references to print.
-         */
-        void print_ref_list(std::ostream &out, const CIR &cir, uint32_t start,
-                            uint32_t count)
-        {
-            for (uint32_t item = 0; item < count; ++item)
-            {
-                if (item != 0)
-                {
-                    out << ", ";
-                }
-                print_ref(out, cir.extra[start + item]);
-            }
-        }
-    } // namespace
-
-    void Printer::print(const CIR &cir, std::ostream &out)
-    {
-        out << "; CIR\n";
-        for (std::size_t index = 0; index < cir.size(); ++index)
-        {
-            const InstRef ref = InstRef::make(static_cast<uint32_t>(index));
-            const Inst::Tag tag = cir.tag(ref);
-            const uint64_t data = cir.data_of(ref);
-            const uint32_t first = static_cast<uint32_t>(data);
-            const uint32_t second = static_cast<uint32_t>(data >> 32);
-
-            out << '%' << index << " = " << Inst::tag_name(tag);
-            switch (tag)
-            {
+        out << '%' << index << " = " << Inst::tag_name(tag);
+        switch (tag) {
             case Inst::Tag::int_literal:
                 out << ' ' << static_cast<int64_t>(data);
                 break;
-            case Inst::Tag::float_literal:
-            {
+            case Inst::Tag::float_literal: {
                 double value = 0;
                 std::memcpy(&value, &data, sizeof(value));
                 out << ' ' << value;
@@ -219,54 +205,45 @@ namespace cora::cir
                 out << " as ";
                 out << cir.type_display(cir.extra[first + 1]);
                 break;
-            case Inst::Tag::struct_type:
-            {
+            case Inst::Tag::struct_type: {
                 const uint32_t field_count =
                     first + 1 < cir.extra.size() ? cir.extra[first + 1] : 0;
                 out << " @";
                 print_string(out, cir, cir.extra[first]);
                 out << " {";
-                for (uint32_t field = 0; field < field_count; ++field)
-                {
-                    if (field != 0)
-                    {
+                for (uint32_t field = 0; field < field_count; ++field) {
+                    if (field != 0) {
                         out << ", ";
                     }
                     print_string(out, cir, cir.extra[first + 2 + field * 2]);
                     out << ": ";
-                    print_string(out,
-                                 cir, cir.extra[first + 3 + field * 2]);
+                    print_string(out, cir, cir.extra[first + 3 + field * 2]);
                 }
                 out << '}';
                 break;
             }
             case Inst::Tag::invalid:
                 break;
-            }
-
-            if (const auto src = cir.get_src(static_cast<uint32_t>(index)))
-            {
-                if (src->tag == LazySrcLoc::Tag::ByteAbs)
-                {
-                    out << " ; ";
-                    if (!cir.source_file_name().empty())
-                    {
-                        out << std::quoted(cir.source_file_name()) << ':';
-                    }
-                    out << "byte " << src->abs;
-                }
-            }
-            const ValueInfo info = cir.value_info_of(ref);
-            if (info.type != 0)
-            {
-                out << " : " << cir.type_display(info.type);
-                if (info.is_place)
-                {
-                    out << " place";
-                }
-            }
-            out << '\n';
         }
-    }
 
-} // namespace cora::cir
+        if (const auto src = cir.get_src(static_cast<uint32_t>(index))) {
+            if (src->tag == LazySrcLoc::Tag::ByteAbs) {
+                out << " ; ";
+                if (!cir.source_file_name().empty()) {
+                    out << std::quoted(cir.source_file_name()) << ':';
+                }
+                out << "byte " << src->abs;
+            }
+        }
+        const ValueInfo info = cir.value_info_of(ref);
+        if (info.type != 0) {
+            out << " : " << cir.type_display(info.type);
+            if (info.is_place) {
+                out << " place";
+            }
+        }
+        out << '\n';
+    }
+}
+
+}  // namespace cora::cir
