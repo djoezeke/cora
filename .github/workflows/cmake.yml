@@ -37,28 +37,3 @@ jobs:
 
       - name: Benchmark
         run: ctest --test-dir build --build-config Release -L benchmark --output-on-failure
-
-  style:
-    name: clang-format and clang-tidy
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Install analysis tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes clang clang-format clang-tidy ninja-build
-
-      - name: Configure static analysis
-        run: >-
-          cmake -S . -B build-analysis -G Ninja
-          -DCMAKE_CXX_COMPILER=clang++
-          -DCORA_ENABLE_CLANG_TIDY=ON
-          -DBUILD_TESTING=OFF
-
-      - name: Analyze Support component
-        run: cmake --build build-analysis --target CoraSupport --parallel
-
-      - name: Check benchmark formatting
-        run: clang-format --dry-run --Werror benchmarks/LexerBenchmark.cpp

@@ -69,7 +69,8 @@ Testing/
 .cora-cache/
 .cora-build/
 examples/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 design/
 .github/copilot-instruction.md
 AGENTS.md

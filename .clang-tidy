@@ -1,63 +1,74 @@
 ---
-# Explicitly disable specific groups of checks
-Checks: "*,
-  -llvmlibc-*,
-  -llvm-header-guard,
-  -altera-struct-pack-align,
-  -hicpp-deprecated-headers,
-  -fuchsia-overloaded-operator,
-  -modernize-deprecated-headers,
-  -cppcoreguidelines-macro-usage,
-  -hicpp-special-member-functions,
-  -modernize-use-trailing-return-type,
-  -modernize-concat-nested-namespaces,
-  -readability-redundant-access-specifiers,
-  -cppcoreguidelines-special-member-functions,
-  "
+# Google C++ Style with Cora naming prefixes (m_, c_, g_, s_).
+Checks: >
+  google-*,
+  bugprone-*,
+  modernize-*,
+  performance-*,
+  readability-identifier-naming,
+  -google-runtime-int,
+  -modernize-use-trailing-return-type
 
-HeaderFilterRegex: '.*[/\\]include[/\\]Cora[/\\].*'
+HeaderFilterRegex: '.*/(src|include)/.*'
 ImplementationFileExtensions: ["cpp"]
 HeaderFileExtensions: ["h", "hpp"]
-WarningsAsErrors: "*"
-FormatStyle: "file"
+WarningsAsErrors: '*'
+FormatStyle: file
 UseColor: true
 
-# Configure specific options for individual checks
-# NOTE :
-#   `readability-identifier-naming.*` identifiers
-#   naming convetions might change later if seen fits.
-
 CheckOptions:
-  - key: readability-identifier-naming.MacroDefinitionCase
-    value: UPPER_CASE
   - key: readability-identifier-naming.NamespaceCase
     value: lower_case
   - key: readability-identifier-naming.ClassCase
-    value: lower_case
+    value: CamelCase
   - key: readability-identifier-naming.StructCase
-    value: lower_case
+    value: CamelCase
   - key: readability-identifier-naming.UnionCase
-    value: lower_case
+    value: CamelCase
   - key: readability-identifier-naming.EnumCase
-    value: lower_case
-  - key: readability-identifier-naming.EnumConstantCase
-    value: lower_case
+    value: CamelCase
+  - key: readability-identifier-naming.TypeAliasCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypedefCase
+    value: CamelCase
   - key: readability-identifier-naming.FunctionCase
-    value: lower_case
-  - key: readability-identifier-naming.PrivateMemberPrefix
-    value: m_
-  - key: readability-identifier-naming.PublicMemberPrefix
-    value: ""
-  - key: readability-identifier-naming.ClassMemberCase
-    value: lower_case
-  - key: readability-identifier-naming.MemberCase
+    value: CamelCase
+  - key: readability-identifier-naming.MethodCase
+    value: CamelCase
+  - key: readability-identifier-naming.VariableCase
     value: lower_case
   - key: readability-identifier-naming.ParameterCase
     value: lower_case
-  - key: readability-identifier-naming.TypeAliasCase
+  - key: readability-identifier-naming.MemberCase
     value: lower_case
-  - key: readability-identifier-naming.TypedefCase
+  - key: readability-identifier-naming.ClassMemberCase
     value: lower_case
-  - key: readability-identifier-naming.VariableCase
+  - key: readability-identifier-naming.PublicMemberCase
     value: lower_case
+  - key: readability-identifier-naming.PublicMemberPrefix
+    value: ''
+  - key: readability-identifier-naming.PrivateMemberPrefix
+    value: m_
+  - key: readability-identifier-naming.ProtectedMemberPrefix
+    value: m_
+  - key: readability-identifier-naming.ConstantCase
+    value: lower_case
+  - key: readability-identifier-naming.ConstantPrefix
+    value: c_
+  - key: readability-identifier-naming.ConstexprVariableCase
+    value: lower_case
+  - key: readability-identifier-naming.ConstexprVariablePrefix
+    value: c_
+  - key: readability-identifier-naming.EnumConstantCase
+    value: lower_case
+  - key: readability-identifier-naming.EnumConstantPrefix
+    value: c_
+  - key: readability-identifier-naming.GlobalVariablePrefix
+    value: g_
+  - key: readability-identifier-naming.StaticVariablePrefix
+    value: s_
+  - key: readability-identifier-naming.MacroDefinitionCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.FunctionIgnoredRegexp
+    value: '^(main|operator.*)$'
 ...

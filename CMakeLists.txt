@@ -21,7 +21,19 @@ option(CORA_ENABLE_NATIVE_OPTIMIZATIONS
 option(CORA_BUILD_TOOLS "Build Cora command-line tools" ON)
 option(CORA_BUILD_BENCHMARKS "Build Cora microbenchmarks" OFF)
 option(CORA_ENABLE_CLANG_TIDY "Run clang-tidy while compiling" OFF)
+set(CLANG_FORMAT_EXECUTABLE "clang-format" CACHE STRING
+    "clang-format executable used by the format and format-check targets"
+)
+set(CLANG_TIDY_EXECUTABLE "clang-tidy" CACHE STRING
+    "clang-tidy executable used by CORA_ENABLE_CLANG_TIDY and the tidy target"
+)
+set(RUN_CLANG_TIDY_EXECUTABLE "run-clang-tidy" CACHE STRING
+    "run-clang-tidy executable used by the tidy target when available"
+)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
+    "Generate compile_commands.json for clang-tidy" FORCE
+)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin/$<CONFIG>")
 
 #------------------------------------------------------------------------------------
@@ -34,13 +46,15 @@ include(CoraPlatforms)
 include(CoraCompilers)
 
 if(CORA_ENABLE_CLANG_TIDY)
-    find_program(CLANG_TIDY_EXECUTABLE NAMES clang-tidy)
-    if(NOT CLANG_TIDY_EXECUTABLE)
+    find_program(CORA_CLANG_TIDY_PROGRAM NAMES
+        "${CLANG_TIDY_EXECUTABLE}" clang-tidy clang-tidy-18 clang-tidy-17
+    )
+    if(NOT CORA_CLANG_TIDY_PROGRAM)
         message(FATAL_ERROR
             "CORA_ENABLE_CLANG_TIDY is ON, but clang-tidy was not found"
         )
     endif()
-    set(CMAKE_CXX_CLANG_TIDY "${CLANG_TIDY_EXECUTABLE}")
+    set(CMAKE_CXX_CLANG_TIDY "${CORA_CLANG_TIDY_PROGRAM}")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -244,6 +258,46 @@ install(FILES
     "${PROJECT_BINARY_DIR}/CoraConfig.cmake"
     "${PROJECT_BINARY_DIR}/CoraConfigVersion.cmake"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Cora"
+)
+
+#------------------------------------------------------------------------------------
+# clang-format and clang-tidy targets.
+#------------------------------------------------------------------------------------
+
+add_custom_target(format
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPROJECT_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "-DPROJECT_BINARY_DIR=${PROJECT_BINARY_DIR}"
+        "-DCLANG_FORMAT_EXECUTABLE=${CLANG_FORMAT_EXECUTABLE}"
+        "-DCLANG_FORMAT_FIX=ON"
+        -P "${PROJECT_SOURCE_DIR}/cmake/ClangFormat.cmake"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    COMMENT "Applying clang-format"
+    VERBATIM
+)
+
+add_custom_target(format-check
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPROJECT_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "-DPROJECT_BINARY_DIR=${PROJECT_BINARY_DIR}"
+        "-DCLANG_FORMAT_EXECUTABLE=${CLANG_FORMAT_EXECUTABLE}"
+        "-DCLANG_FORMAT_FIX=OFF"
+        -P "${PROJECT_SOURCE_DIR}/cmake/ClangFormat.cmake"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    COMMENT "Checking clang-format"
+    VERBATIM
+)
+
+add_custom_target(tidy
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPROJECT_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "-DPROJECT_BINARY_DIR=${PROJECT_BINARY_DIR}"
+        "-DCLANG_TIDY_EXECUTABLE=${CLANG_TIDY_EXECUTABLE}"
+        "-DRUN_CLANG_TIDY_EXECUTABLE=${RUN_CLANG_TIDY_EXECUTABLE}"
+        -P "${PROJECT_SOURCE_DIR}/cmake/ClangTidy.cmake"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    COMMENT "Running clang-tidy"
+    VERBATIM
 )
 
 # ===================================================================================

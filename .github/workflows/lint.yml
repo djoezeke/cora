@@ -1,0 +1,45 @@
+name: Lint
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format-and-tidy:
+    name: clang-format and clang-tidy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install clang-format and clang-tidy
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang clang-format clang-tidy ninja-build
+
+      - name: Check formatting
+        run: |
+          mapfile -t files < <(git ls-files '*.h' '*.hpp' '*.cpp' \
+            | grep -E '^(include|src|tools|tests|benchmarks)/')
+          clang-format --dry-run --Werror "${files[@]}"
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DBUILD_TESTING=OFF
+          -DCORA_BUILD_TOOLS=ON
+
+      - name: Check format target
+        run: cmake --build build --target format-check
+
+      - name: Run clang-tidy
+        run: >-
+          run-clang-tidy -p build
+          -header-filter='^(src|include)/.*'
+          src tools
