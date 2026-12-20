@@ -23,6 +23,10 @@
 #include <string>
 #include <vector>
 
+namespace cora::core {
+class WorkerPool;  ///< Dynamic worker pool used for parallel body analysis.
+}
+
 namespace cora::sema {
 
 /**
@@ -32,6 +36,14 @@ struct SourceModule {
     std::string name;                  ///< Name other files import it by.
     const cir::Module* cir = nullptr;  ///< Lowered declarations; not owned.
     std::string path;                  ///< Path used in diagnostics.
+    /**
+     * @brief Optional resolved import targets aligned with `cir->imports`.
+     *
+     * When non-empty, entry `i` is the module index imported by `cir->imports`
+     * entry `i`, or a value outside `[0, modules.size())` when the import did
+     * not resolve. An empty vector keeps the legacy lookup by module name.
+     */
+    std::vector<std::uint32_t> import_targets{};
 };
 
 /// @brief Severity of a diagnostic.
@@ -82,15 +94,21 @@ struct Result {
  * point. Types and compile-time values go into `pool`, which must outlive
  * the result.
  *
+ * Declaration resolution is serial; function bodies are analyzed in
+ * parallel on `workers` when it has more than one worker. All shared metadata
+ * (`InternPool`, declaration tables, AIR slots) is safe for that phase.
+ *
  * @param[in] modules Source files; their CIR must outlive the call.
  * @param[in,out] pool Pool receiving types, values, and names.
  * @param[in] options Compile-time execution limits.
+ * @param[in] workers Optional worker pool for parallel function bodies.
  * @return AIR and diagnostics. The AIR of a program with errors is
  *         incomplete and must not be used.
  */
 [[nodiscard]] Result analyze(std::span<const SourceModule> modules,
                              support::InternPool& pool,
-                             const Options& options = {});
+                             const Options& options = {},
+                             core::WorkerPool* workers = nullptr);
 
 }  // namespace cora::sema
 

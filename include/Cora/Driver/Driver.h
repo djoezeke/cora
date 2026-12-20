@@ -51,7 +51,7 @@ enum class DiagnosticFormat : std::uint8_t {
 struct DriverOptions {
     std::vector<std::string> inputs;    ///< Input source paths.
     std::string output;                 ///< Output path; empty means stdout.
-    std::size_t jobs = 0;               ///< Accepted for compatibility.
+    std::size_t jobs = 0;               ///< Worker count; 0 selects hardware concurrency.
     bool emit_cir = true;               ///< Print lowered CIR.
     bool emit_air = false;              ///< Print analyzed AIR.
     bool check = false;                 ///< Parse/lower without emitting.

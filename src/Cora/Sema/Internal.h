@@ -12,12 +12,20 @@
 #include <Cora/Sema/Sema.h>
 
 #include "Arith.h"
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
+
+namespace cora::core {
+class WorkerPool;
+}
 
 namespace cora::sema {
 
@@ -57,6 +65,14 @@ enum class State : std::uint8_t {
     Failed,      ///< Finished with errors.
 };
 
+/// @brief Progress of building one function body.
+enum class BodyStatus : std::uint8_t {
+    Unbuilt,   ///< Waiting for a task or on-demand request.
+    Building,  ///< Owned by one worker thread.
+    Done,      ///< Body assembled and immutable.
+    Failed,    ///< Body failed; calls return null.
+};
+
 /// @brief What the analyzer knows about one top-level declaration.
 struct DeclInfo {
     std::uint32_t module = 0;  ///< Source module.
@@ -65,7 +81,6 @@ struct DeclInfo {
     std::string qualified;     ///< Name used in AIR and messages.
     bool ignored = false;      ///< A forward declaration with a definition.
     State sig = State::Unresolved;       ///< Type, signature, or value.
-    State body = State::Unresolved;      ///< Function body.
     State defaults = State::Unresolved;  ///< Struct field defaults.
     TypeId type = 0;                   ///< Type, function type, or value type.
     std::uint32_t air = air::c_no_id;  ///< Function or global index.
@@ -118,7 +133,7 @@ class Analyzer {
              const Options& options);
 
     /// @brief Analyzes everything and returns the result.
-    [[nodiscard]] Result run();
+    [[nodiscard]] Result run(core::WorkerPool* workers = nullptr);
 
     // ---- diagnostics ---------------------------------------------------
     /// @brief Returns the number of errors reported so far.
@@ -171,6 +186,8 @@ class Analyzer {
                              BodyBuilder* parent);
     /// @brief Builds the body of a function declaration.
     bool buildFunction(std::uint32_t decl);
+    /// @brief Returns the task-local or serial comptime nesting depth.
+    [[nodiscard]] std::uint32_t& activeDepth();
     /// @brief Runs `body` and returns the value of its result local.
     CtOutcome interpret(const air::Body& body, TypeId result_type,
                         const Pos& at);
@@ -198,7 +215,22 @@ class Analyzer {
     std::vector<DeclInfo> decls;               ///< Every declaration.
     std::vector<std::uint32_t> function_decl;  ///< AIR function -> decl.
     std::vector<Diagnostic> diagnostics;       ///< Collected output.
-    std::uint32_t comptime_depth = 0;          ///< Active nested evaluations.
+    std::uint32_t comptime_depth = 0;          ///< Serial nested evaluations.
+
+    // Function-body coordination shared by serial and parallel phases.
+    std::mutex m_body_mutex;
+    std::condition_variable m_body_cv;
+    std::vector<BodyStatus> m_body_state;
+    std::vector<std::thread::id> m_body_owner;
+    /// Parent body on the same thread's active build stack, or `c_no_id`.
+    std::vector<std::uint32_t> m_body_parent;
+    /// Active nested body claimed by this body on the same thread.
+    std::vector<std::uint32_t> m_body_child;
+    std::unordered_map<std::thread::id, std::uint32_t> m_waiting_on;
+    std::atomic<bool> m_parallel_bodies{false};
+
+    // Guards merging task-local diagnostics into `diagnostics`.
+    std::mutex m_diag_mutex;
 
    private:
     struct ImportInfo {
@@ -218,7 +250,15 @@ class Analyzer {
     bool resolveFunction(std::uint32_t decl);
     bool resolveGlobal(std::uint32_t decl);
     bool containsByValue(TypeId type, TypeId target, int depth) const;
-    void sweep();
+    void resolveDeclarations();
+    void buildBodies(core::WorkerPool* workers);
+    /// @brief Returns the cycle a wait would close, or empty when it is safe.
+    [[nodiscard]] std::vector<std::uint32_t> waitCycleLocked(
+        std::thread::id waiter, std::thread::id owner,
+        std::uint32_t requested) const;
+    /// @brief Reports a dependency cycle at a deterministic member.
+    void reportBodyCycle(const Pos& from,
+                         std::vector<std::uint32_t> functions);
 
     std::vector<std::unordered_map<std::string, std::uint32_t>> m_by_key;
     std::vector<std::vector<ImportInfo>> m_imports;

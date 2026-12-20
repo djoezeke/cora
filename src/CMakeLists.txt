@@ -1,6 +1,8 @@
 # Cora libraries are separate targets so consumers can link only the components
 # they need. The Cora:: namespace is also used by the install export.
 
+find_package(Threads REQUIRED)
+
 function(cora_add_component component)
     file(GLOB component_sources CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/Cora/${component}/*.cpp"
@@ -47,7 +49,7 @@ cora_add_component(AstGen)
 cora_add_component(Sema)
 cora_add_component(Driver)
 
-target_link_libraries(CoraCore PUBLIC Cora::Support)
+target_link_libraries(CoraCore PUBLIC Cora::Support Threads::Threads)
 target_link_libraries(CoraCache
     PUBLIC
         Cora::Core

@@ -1187,29 +1187,31 @@ bool Analyzer::buildFunction(std::uint32_t decl) {
 
 ConstResult Analyzer::evalExpr(const Ctx& ctx, cir::Ref expr, TypeId expected,
                                BodyBuilder* parent) {
-    if (comptime_depth >= options.comptime_nesting) {
+    std::uint32_t& depth = activeDepth();
+    if (depth >= options.comptime_nesting) {
         error(DiagID::err_comptime_eval, ctx.at(expr),
               "compile-time evaluation is nested too deeply");
         return {};
     }
-    ++comptime_depth;
+    ++depth;
     BodyBuilder builder(*this, ctx, BodyBuilder::Mode::Comptime, parent);
     const ConstResult result = builder.evalExpression(expr, expected);
-    --comptime_depth;
+    --depth;
     return result;
 }
 
 ConstResult Analyzer::evalComptime(const Ctx& ctx, cir::Ref inst,
                                    BodyBuilder* parent) {
-    if (comptime_depth >= options.comptime_nesting) {
+    std::uint32_t& depth = activeDepth();
+    if (depth >= options.comptime_nesting) {
         error(DiagID::err_comptime_eval, ctx.at(inst),
               "compile-time evaluation is nested too deeply");
         return {};
     }
-    ++comptime_depth;
+    ++depth;
     BodyBuilder builder(*this, ctx, BodyBuilder::Mode::Comptime, parent);
     const ConstResult result = builder.evalComptimeInst(inst);
-    --comptime_depth;
+    --depth;
     return result;
 }
 

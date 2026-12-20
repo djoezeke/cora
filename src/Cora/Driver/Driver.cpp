@@ -1,11 +1,7 @@
 /**
  * @file Driver.cpp
  * @brief Implements option parsing, the text/JSON error printer, the
- *        single-buffer pipeline, and the sequential multi-file run.
- *
- * Each input is parsed, lowered to CIR, analyzed, and verified independently.
- * Output ordering follows the input list; there is no parallel scheduler in
- * this front-end driver.
+ *        single-buffer pipeline, and the parallel multi-file run.
  */
 
 #include <Cora/AIR/Printer.h>
@@ -14,15 +10,15 @@
 #include <Cora/AstGen/AstGen.h>
 #include <Cora/CIR/CIR.h>
 #include <Cora/CIR/Printer.h>
+#include <Cora/Driver/Compilation.h>
 #include <Cora/Driver/Driver.h>
 #include <Cora/Parser/Parser.h>
 #include <Cora/Sema/Sema.h>
 #include <Cora/Support/InternPool.h>
 
-#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -181,111 +177,6 @@ void emit_error(std::ostream& err, const DriverOptions& options,
     }
 }
 
-/**
- * @brief Reads an entire file into memory.
- *
- * @param[in] path Source path.
- * @param[out] source Receives the file contents.
- * @return True on success.
- */
-[[nodiscard]] bool read_file(const std::string& path, std::string& source) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return false;
-    }
-    source.assign(std::istreambuf_iterator<char>(input),
-                  std::istreambuf_iterator<char>());
-    return !input.bad();
-}
-
-/**
- * @brief Parses and lowers one file, appending diagnostics on failure.
- *
- * @param[in] path Source path.
- * @param[in,out] out Stream receiving the CIR/AIR dump.
- * @param[in,out] err Stream receiving read/parse/sema/verifier errors.
- * @param[in] check_only True to print only an `ok` line.
- * @param[in] options Formatting options.
- * @return Process exit code for this file.
- */
-int run_file(const std::string& path, std::ostream& out, std::ostream& err,
-             bool check_only, const DriverOptions& options) {
-    std::string source;
-    if (!read_file(path, source)) {
-        emit_error(err, options, path, "cannot read source file");
-        return 1;
-    }
-
-    ast::AST ast;
-    cir::Module module;
-    std::string error;
-    if (!Driver::lower_source(source, ast, module, error, path)) {
-        emit_error(err, options, path, error);
-        return 1;
-    }
-
-    support::InternPool pool;
-    const std::size_t slash = path.find_last_of("/\\");
-    const std::size_t start = slash == std::string::npos ? 0 : slash + 1;
-    const std::size_t dot = path.find_last_of('.');
-    const std::string module_name =
-        path.substr(start, dot != std::string::npos && dot > start
-                                ? dot - start
-                                : std::string::npos);
-    const sema::SourceModule input{module_name, &module, path};
-    const std::array<sema::SourceModule, 1> modules{input};
-    const sema::Result analysis = sema::analyze(modules, pool);
-    bool failed = false;
-    for (const sema::Diagnostic& diagnostic : analysis.diagnostics) {
-        const bool is_error =
-            diagnostic.severity == sema::Severity::Error ||
-            options.warnings_as_errors;
-        if (!is_error) {
-            continue;
-        }
-        failed = true;
-        std::ostringstream message;
-        message << diagnostic.line << ':' << diagnostic.column << ": "
-                << diagnostic.message;
-        emit_error(err, options, path, message.str());
-    }
-    if (failed) {
-        return 1;
-    }
-
-    const std::vector<std::string> problems =
-        air::Verifier::verify(analysis.module, pool);
-    for (const std::string& problem : problems) {
-        emit_error(err, options, path,
-                   "AIR verifier: " + problem);
-    }
-    if (!problems.empty()) {
-        return 1;
-    }
-
-    if (check_only) {
-        out << path << ": ok\n";
-        return 0;
-    }
-
-    if (options.emit_air) {
-        out << "; Analyzed " << path << " to " << analysis.module.functions.size()
-            << " AIR functions and " << analysis.module.globals.size()
-            << " globals.\n";
-        air::Printer::print(analysis.module, pool, out);
-        return 0;
-    }
-
-    std::size_t instructions = 0;
-    for (const cir::Chunk& chunk : module.chunks) {
-        instructions += chunk.op.size();
-    }
-    out << "; Lowered " << path << " to " << instructions
-        << " CIR instructions in " << module.chunks.size() << " chunks.\n";
-    cir::Printer::print(module, out);
-    return 0;
-}
-
 }  // namespace
 
 bool parse_driver_options(int argc, char** argv, DriverOptions& options,
@@ -423,8 +314,8 @@ std::string driver_usage() {
            "options:\n"
            "  -h, --help                     show this help message\n"
            "      --version                  print the compiler version\n"
-           "  -j, --jobs <n>                 job count (accepted; runs "
-           "sequentially)\n"
+           "  -j, --jobs <n>                 worker count (0 = hardware, "
+           "1 = serial)\n"
            "      --emit-cir                 print lowered CIR (default)\n"
            "      --emit-air                 analyze and print AIR\n"
            "      --check                    parse and analyze without printing "
@@ -492,9 +383,89 @@ int Driver::run(int argc, char** argv, std::ostream& out,
 
     std::ostringstream output;
     int status = 0;
+
+    CompilationOptions compilation_options;
+    compilation_options.jobs = options.jobs;
+    Compilation compilation(std::move(compilation_options));
     for (const std::string& path : options.inputs) {
-        if (run_file(path, output, err, options.check, options) != 0) {
+        (void)compilation.add_root_file(path);
+    }
+
+    const bool front_end_ok = compilation.compile();
+    if (!front_end_ok) {
+        status = 1;
+    }
+    for (const FrontEndDiagnostic& diagnostic :
+         compilation.frontEndDiagnostics()) {
+        status = 1;
+        emit_error(err, options, diagnostic.path, diagnostic.message);
+    }
+
+    if (front_end_ok) {
+        const sema::Result& analysis = compilation.analysis();
+        const std::vector<Unit*>& units = compilation.orderedUnits();
+        const std::string fallback_path =
+            units.empty()
+                ? (options.inputs.empty() ? std::string{}
+                                          : options.inputs.front())
+                : units.front()->path;
+        bool semantic_error = false;
+        for (const sema::Diagnostic& diagnostic : analysis.diagnostics) {
+            const bool is_error =
+                diagnostic.severity == sema::Severity::Error ||
+                options.warnings_as_errors;
+            if (!is_error) {
+                continue;
+            }
+            semantic_error = true;
             status = 1;
+            const std::string path =
+                diagnostic.module < units.size()
+                    ? units[diagnostic.module]->path
+                    : fallback_path;
+            std::ostringstream message;
+            message << diagnostic.line << ':' << diagnostic.column << ": "
+                    << diagnostic.message;
+            emit_error(err, options, path, message.str());
+        }
+
+        bool verified = false;
+        if (!semantic_error) {
+            const std::vector<std::string> problems =
+                air::Verifier::verify(analysis.module, compilation.pool());
+            for (const std::string& problem : problems) {
+                status = 1;
+                emit_error(err, options, fallback_path,
+                           "AIR verifier: " + problem);
+            }
+            verified = problems.empty();
+        }
+
+        if (status == 0 && verified) {
+            if (options.check) {
+                for (Unit* unit : units) {
+                    if (unit->is_root) {
+                        output << unit->path << ": ok\n";
+                    }
+                }
+            } else if (options.emit_air) {
+                output << "; Analyzed " << fallback_path << " to "
+                       << analysis.module.functions.size() << " AIR functions and "
+                       << analysis.module.globals.size() << " globals.\n";
+                air::Printer::print(analysis.module, compilation.pool(),
+                                    output);
+            } else {
+                for (const Unit* unit : units) {
+                    std::size_t instructions = 0;
+                    for (const cir::Chunk& chunk : unit->cir.chunks) {
+                        instructions += chunk.op.size();
+                    }
+                    output << "; Lowered " << unit->path << " to "
+                           << instructions << " CIR instructions in "
+                           << unit->cir.chunks.size() << " chunks.\n";
+                    cir::Printer::print(unit->cir, output);
+                }
+            }
         }
     }
 
