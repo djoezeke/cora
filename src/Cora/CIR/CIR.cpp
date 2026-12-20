@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cora::cir {
@@ -17,6 +19,11 @@ namespace cora::cir {
 StringRef StringPool::intern(std::string_view text) {
     if (text.empty()) {
         return NO_STRING;
+    }
+    constexpr std::size_t kMaxOffset =
+        std::numeric_limits<std::uint32_t>::max();
+    if (text.size() > kMaxOffset || bytes_.size() > kMaxOffset - text.size()) {
+        throw std::length_error("CIR string pool exceeds 32-bit offsets");
     }
     for (std::size_t index = 0; index < offsets_.size(); ++index) {
         if (lengths_[index] != text.size()) {
@@ -31,6 +38,8 @@ StringRef StringPool::intern(std::string_view text) {
     }
 
     const auto offset = static_cast<std::uint32_t>(bytes_.size());
+    lengths_.reserve(lengths_.size() + 1);
+    offsets_.reserve(offsets_.size() + 1);
     bytes_.insert(bytes_.end(), text.begin(), text.end());
     lengths_.push_back(static_cast<std::uint32_t>(text.size()));
     offsets_.push_back(offset);
@@ -79,23 +88,40 @@ bool StringPool::inBounds(StringRef offset,
 
 void StringPool::loadFrom(const std::vector<std::uint8_t>& bytes,
                           const std::vector<std::uint32_t>& lengths) {
+    constexpr std::size_t kMaxOffset =
+        std::numeric_limits<std::uint32_t>::max();
+    if (bytes.size() > kMaxOffset) {
+        throw std::runtime_error("CIR string pool exceeds 32-bit offsets");
+    }
+    const std::uint64_t byte_count = bytes.size();
     std::uint64_t total = 0;
     for (const std::uint32_t length : lengths) {
+        if (length == 0) {
+            throw std::runtime_error(
+                "CIR string pool contains an empty string entry");
+        }
+        if (static_cast<std::uint64_t>(length) > byte_count - total) {
+            throw std::runtime_error(
+                "CIR string lengths do not match byte pool");
+        }
         total += length;
     }
-    if (total != bytes.size()) {
+    if (total != byte_count) {
         throw std::runtime_error("CIR string lengths do not match byte pool");
     }
 
-    bytes_ = bytes;
-    lengths_ = lengths;
-    offsets_.clear();
-    offsets_.reserve(lengths_.size());
-    std::uint32_t offset = 0;
-    for (const std::uint32_t length : lengths_) {
-        offsets_.push_back(offset);
+    std::vector<std::uint32_t> offsets;
+    offsets.reserve(lengths.size());
+    std::uint64_t offset = 0;
+    for (const std::uint32_t length : lengths) {
+        offsets.push_back(static_cast<std::uint32_t>(offset));
         offset += length;
     }
+    std::vector<std::uint8_t> new_bytes(bytes);
+    std::vector<std::uint32_t> new_lengths(lengths);
+    bytes_.swap(new_bytes);
+    lengths_.swap(new_lengths);
+    offsets_.swap(offsets);
 }
 
 void StringPool::clear() noexcept {
@@ -107,7 +133,7 @@ void StringPool::clear() noexcept {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 Ref Chunk::emit(Op opcode, std::uint32_t a, std::uint32_t b,
                 std::uint32_t src_offset) {
-    if (op.size() >= static_cast<std::size_t>(UINT32_MAX)) {
+    if (op.size() >= static_cast<std::size_t>(RESERVED_MIN)) {
         throw std::length_error("CIR chunk has too many instructions");
     }
     const Ref ref = static_cast<Ref>(op.size());

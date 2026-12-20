@@ -3,6 +3,8 @@
 
 #include <blake3.h>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 
 namespace cora::cache {
 namespace {
@@ -140,6 +142,10 @@ void Hasher::update_u64(std::uint64_t value) {
 }
 
 void Hasher::update_str(std::string_view text) {
+    if (text.size() > std::numeric_limits<std::uint32_t>::max()) {
+        throw std::length_error(
+            "domain-separated string exceeds 32-bit length");
+    }
     update_u32(static_cast<std::uint32_t>(text.size()));
     update(text);
 }

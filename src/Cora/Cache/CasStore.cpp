@@ -2,12 +2,16 @@
 #include <Cora/Cache/ManifestFormat.h>
 #include <Cora/Support/Fsync.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <system_error>
 #include <thread>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -64,6 +68,13 @@ std::atomic<std::uint64_t> g_stage_seq{0};
         return std::chrono::seconds(0);
     }
     return std::chrono::duration_cast<std::chrono::seconds>(now - mtime);
+}
+
+[[nodiscard]] bool same_bytes(std::span<const std::uint8_t> left,
+                              std::span<const std::uint8_t> right) noexcept {
+    return left.size() == right.size() &&
+           (left.empty() ||
+            std::memcmp(left.data(), right.data(), left.size()) == 0);
 }
 
 void collect_root_stats(const std::filesystem::path& root,
@@ -198,30 +209,98 @@ void CasStore::commit(const std::filesystem::path& staged,
     support::durable_rename(staged, final_path);
 }
 
+void CasStore::quarantine_file(const std::filesystem::path& root,
+                               const std::filesystem::path& path) const {
+    if (root.empty() || path.empty()) {
+        return;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        return;
+    }
+    const std::filesystem::path trash = root / "trash";
+    std::filesystem::create_directories(trash, ec);
+    const std::filesystem::path destination =
+        trash / (stage_file(root).filename().string() + "_" +
+                 path.filename().string());
+    std::filesystem::rename(path, destination, ec);
+    if (ec) {
+        ec.clear();
+        std::filesystem::remove(path, ec);
+    }
+}
+
+std::optional<std::vector<uint8_t>> CasStore::read_blob_verified(
+    const std::filesystem::path& root, const Hash& hash,
+    BlobKind kind) const {
+    const std::filesystem::path path = blob_path(root, hash, kind);
+    if (!file_exists(path)) {
+        return std::nullopt;
+    }
+    try {
+        std::vector<uint8_t> data = support::read_file_bytes(path);
+        const Hash actual = hash_bytes(std::span<const uint8_t>(data));
+        if (actual == hash) {
+            return data;
+        }
+        quarantine_file(root, path);
+    } catch (const support::CacheError&) {
+    }
+    return std::nullopt;
+}
+
+bool CasStore::verify_blob(const std::filesystem::path& root, const Hash& hash,
+                           BlobKind kind) const {
+    const std::filesystem::path path = blob_path(root, hash, kind);
+    if (!file_exists(path)) {
+        return false;
+    }
+    const std::optional<Hash> actual = hash_file(path);
+    if (!actual.has_value()) {
+        return false;
+    }
+    if (*actual == hash) {
+        return true;
+    }
+    quarantine_file(root, path);
+    return false;
+}
+
+std::optional<Manifest> CasStore::read_manifest_verified(
+    const std::filesystem::path& root, const Hash& key) const {
+    const std::filesystem::path path = manifest_path(root, key);
+    if (!file_exists(path)) {
+        return std::nullopt;
+    }
+    std::vector<uint8_t> bytes;
+    try {
+        bytes = support::read_file_bytes(path);
+    } catch (const support::CacheError&) {
+        return std::nullopt;
+    }
+    std::optional<Manifest> manifest = deserialize_manifest(bytes);
+    if (!manifest.has_value() || manifest->key != key) {
+        quarantine_file(root, path);
+        return std::nullopt;
+    }
+    return manifest;
+}
+
 std::optional<std::vector<uint8_t>> CasStore::load_blob(const Hash& hash,
                                                         BlobKind kind) const {
     if (read_local()) {
-        const std::filesystem::path lp = blob_path(local_, hash, kind);
-        if (file_exists(lp)) {
-            try {
-                return support::read_file_bytes(lp);
-            } catch (const support::CacheError&) {
-            }
+        if (auto data = read_blob_verified(local_, hash, kind)) {
+            return data;
         }
     }
 
     if (read_global()) {
-        const std::filesystem::path gp = blob_path(global_, hash, kind);
-        if (file_exists(gp)) {
-            try {
-                std::vector<uint8_t> data = support::read_file_bytes(gp);
-                if (opts_.mode == CasStoreOptions::Mode::Shared &&
-                    opts_.promote_on_hit && !local_.empty()) {
-                    promote_blob(hash, kind);
-                }
-                return data;
-            } catch (const support::CacheError&) {
+        if (auto data = read_blob_verified(global_, hash, kind)) {
+            if (opts_.mode == CasStoreOptions::Mode::Shared &&
+                opts_.promote_on_hit && !local_.empty()) {
+                (void)promote_blob(hash, kind);
             }
+            return data;
         }
     }
 
@@ -237,10 +316,10 @@ std::optional<std::vector<uint8_t>> CasStore::load_blob(
 }
 
 bool CasStore::has_blob(const Hash& hash, BlobKind kind) const {
-    if (read_local() && file_exists(blob_path(local_, hash, kind))) {
+    if (read_local() && verify_blob(local_, hash, kind)) {
         return true;
     }
-    if (read_global() && file_exists(blob_path(global_, hash, kind))) {
+    if (read_global() && verify_blob(global_, hash, kind)) {
         return true;
     }
     return false;
@@ -255,15 +334,38 @@ void CasStore::store_blob_to(const std::filesystem::path& root,
                              BlobKind kind) const {
     const std::filesystem::path dst = blob_path(root, hash, kind);
     if (file_exists(dst)) {
-        return;
+        bool identical = false;
+        try {
+            const std::vector<uint8_t> existing =
+                support::read_file_bytes(dst);
+            identical = same_bytes(std::span<const uint8_t>(existing), data);
+        } catch (const support::CacheError&) {
+        }
+        if (identical) {
+            return;
+        }
+        quarantine_file(root, dst);
+        throw support::CacheError(
+            "cache blob content mismatch for existing entry '" +
+            dst.string() + "'");
     }
     const std::filesystem::path staged = stage_file(root);
-    support::write_file_durable(staged, data);
-    commit(staged, dst);
+    try {
+        support::write_file_durable(staged, data);
+        commit(staged, dst);
+    } catch (...) {
+        std::error_code ec;
+        std::filesystem::remove(staged, ec);
+        throw;
+    }
 }
 
 void CasStore::store_blob(const Hash& hash, std::span<const uint8_t> data,
                           BlobKind kind) {
+    if (hash_bytes(data) != hash) {
+        throw support::CacheError(
+            "blob bytes do not match content-addressed hash");
+    }
     if (write_local()) {
         store_blob_to(local_, hash, data, kind);
     }
@@ -272,34 +374,56 @@ void CasStore::store_blob(const Hash& hash, std::span<const uint8_t> data,
     }
 }
 
-void CasStore::promote_blob(const Hash& hash, BlobKind kind) const {
+bool CasStore::promote_blob(const Hash& hash, BlobKind kind) const {
     if (local_.empty() || global_.empty()) {
-        return;
+        return false;
     }
     const std::filesystem::path local_dst = blob_path(local_, hash, kind);
-    if (file_exists(local_dst)) {
-        return;
+    if (file_exists(local_dst) && verify_blob(local_, hash, kind)) {
+        return true;
     }
     const std::filesystem::path global_src = blob_path(global_, hash, kind);
     if (!file_exists(global_src)) {
-        return;
+        return false;
     }
 
     const std::filesystem::path staged = stage_file(local_);
     try {
-        bool linked = false;
-        if (!opts_.force_copy_promote) {
-            linked = try_hardlink(global_src, staged);
+        bool ready = false;
+        if (!opts_.force_copy_promote &&
+            try_hardlink(global_src, staged)) {
+            const std::optional<Hash> actual = hash_file(staged);
+            if (!actual.has_value()) {
+                std::error_code ec;
+                std::filesystem::remove(staged, ec);
+                return false;
+            }
+            if (*actual != hash) {
+                std::error_code ec;
+                std::filesystem::remove(staged, ec);
+                quarantine_file(global_, global_src);
+                return false;
+            }
+            ready = true;
         }
-        if (!linked) {
-            const std::vector<uint8_t> data =
-                support::read_file_bytes(global_src);
+        if (!ready) {
+            std::vector<uint8_t> data = support::read_file_bytes(global_src);
+            if (hash_bytes(std::span<const uint8_t>(data)) != hash) {
+                quarantine_file(global_, global_src);
+                return false;
+            }
             support::write_file_durable(staged, data);
         }
         commit(staged, local_dst);
+        return true;
     } catch (const support::CacheError&) {
         std::error_code ec;
         std::filesystem::remove(staged, ec);
+        return false;
+    } catch (...) {
+        std::error_code ec;
+        std::filesystem::remove(staged, ec);
+        return false;
     }
 }
 
@@ -307,12 +431,18 @@ void CasStore::promote_manifest(const Manifest& manifest) const {
     if (local_.empty() || global_.empty()) {
         return;
     }
-    // Ordering invariant (§6.4): blobs must exist locally before manifest.
-    promote_blob(manifest.cir_hash, BlobKind::Cir);
-    promote_blob(manifest.iface_hash, BlobKind::Iface);
+    // Ordering invariant: referenced blobs must be valid locally before the
+    // manifest that references them is published locally.
+    if (!promote_blob(manifest.cir_hash, BlobKind::Cir)) {
+        return;
+    }
+    if (!promote_blob(manifest.iface_hash, BlobKind::Iface)) {
+        return;
+    }
 
     const std::filesystem::path local_dst = manifest_path(local_, manifest.key);
-    if (file_exists(local_dst)) {
+    if (file_exists(local_dst) &&
+        read_manifest_verified(local_, manifest.key).has_value()) {
         return;
     }
     const std::filesystem::path global_src =
@@ -320,12 +450,28 @@ void CasStore::promote_manifest(const Manifest& manifest) const {
     if (!file_exists(global_src)) {
         return;
     }
+
+    std::vector<uint8_t> bytes;
+    try {
+        bytes = support::read_file_bytes(global_src);
+    } catch (const support::CacheError&) {
+        return;
+    }
+    const std::optional<Manifest> verified = deserialize_manifest(bytes);
+    if (!verified.has_value() || verified->key != manifest.key ||
+        !(*verified == manifest)) {
+        quarantine_file(global_, global_src);
+        return;
+    }
+
     const std::filesystem::path staged = stage_file(local_);
     try {
-        const std::vector<uint8_t> bytes = support::read_file_bytes(global_src);
         support::write_file_durable(staged, bytes);
         commit(staged, local_dst);
     } catch (const support::CacheError&) {
+        std::error_code ec;
+        std::filesystem::remove(staged, ec);
+    } catch (...) {
         std::error_code ec;
         std::filesystem::remove(staged, ec);
     }
@@ -333,32 +479,18 @@ void CasStore::promote_manifest(const Manifest& manifest) const {
 
 std::optional<Manifest> CasStore::load_manifest(const Hash& key) const {
     if (read_local()) {
-        const std::filesystem::path lp = manifest_path(local_, key);
-        if (file_exists(lp)) {
-            try {
-                const auto bytes = support::read_file_bytes(lp);
-                if (auto m = deserialize_manifest(bytes)) {
-                    return m;
-                }
-            } catch (const support::CacheError&) {
-            }
+        if (auto manifest = read_manifest_verified(local_, key)) {
+            return manifest;
         }
     }
 
     if (read_global()) {
-        const std::filesystem::path gp = manifest_path(global_, key);
-        if (file_exists(gp)) {
-            try {
-                const auto bytes = support::read_file_bytes(gp);
-                if (auto m = deserialize_manifest(bytes)) {
-                    if (opts_.mode == CasStoreOptions::Mode::Shared &&
-                        opts_.promote_on_hit && !local_.empty()) {
-                        promote_manifest(*m);
-                    }
-                    return m;
-                }
-            } catch (const support::CacheError&) {
+        if (auto manifest = read_manifest_verified(global_, key)) {
+            if (opts_.mode == CasStoreOptions::Mode::Shared &&
+                opts_.promote_on_hit && !local_.empty()) {
+                promote_manifest(*manifest);
             }
+            return manifest;
         }
     }
 
@@ -368,13 +500,33 @@ std::optional<Manifest> CasStore::load_manifest(const Hash& key) const {
 void CasStore::store_manifest_to(const std::filesystem::path& root,
                                  const Manifest& manifest) const {
     const std::filesystem::path dst = manifest_path(root, manifest.key);
-    if (file_exists(dst)) {
-        return;
-    }
     const std::vector<uint8_t> bytes = serialize_manifest(manifest);
+    if (file_exists(dst)) {
+        bool identical = false;
+        try {
+            const std::vector<uint8_t> existing =
+                support::read_file_bytes(dst);
+            identical = same_bytes(std::span<const uint8_t>(existing),
+                                   std::span<const uint8_t>(bytes));
+        } catch (const support::CacheError&) {
+        }
+        if (identical) {
+            return;
+        }
+        quarantine_file(root, dst);
+        throw support::CacheError(
+            "cache manifest content mismatch for existing entry '" +
+            dst.string() + "'");
+    }
     const std::filesystem::path staged = stage_file(root);
-    support::write_file_durable(staged, bytes);
-    commit(staged, dst);
+    try {
+        support::write_file_durable(staged, bytes);
+        commit(staged, dst);
+    } catch (...) {
+        std::error_code ec;
+        std::filesystem::remove(staged, ec);
+        throw;
+    }
 }
 
 void CasStore::store_manifest(const Manifest& manifest) {

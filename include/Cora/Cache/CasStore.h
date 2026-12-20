@@ -122,12 +122,22 @@ class CasStore {
     void commit(const std::filesystem::path& staged,
                 const std::filesystem::path& final_path) const;
 
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> read_blob_verified(
+        const std::filesystem::path& root, const Hash& hash,
+        BlobKind kind) const;
+    [[nodiscard]] bool verify_blob(const std::filesystem::path& root,
+                                   const Hash& hash, BlobKind kind) const;
+    [[nodiscard]] std::optional<Manifest> read_manifest_verified(
+        const std::filesystem::path& root, const Hash& key) const;
+    void quarantine_file(const std::filesystem::path& root,
+                         const std::filesystem::path& path) const;
+
     void store_blob_to(const std::filesystem::path& root, const Hash& hash,
                        std::span<const uint8_t> data, BlobKind kind) const;
     void store_manifest_to(const std::filesystem::path& root,
                            const Manifest& manifest) const;
 
-    void promote_blob(const Hash& hash, BlobKind kind) const;
+    [[nodiscard]] bool promote_blob(const Hash& hash, BlobKind kind) const;
     void promote_manifest(const Manifest& manifest) const;
 
     std::filesystem::path local_;

@@ -1,6 +1,8 @@
 #include <Cora/Cache/ManifestFormat.h>
 
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 #include <string_view>
 
 namespace cora::cache {
@@ -23,6 +25,9 @@ void append_u64(std::vector<std::uint8_t>& out, std::uint64_t v) {
 }
 
 void append_str(std::vector<std::uint8_t>& out, std::string_view s) {
+    if (s.size() > std::numeric_limits<std::uint32_t>::max()) {
+        throw std::length_error("manifest string exceeds 32-bit length");
+    }
     append_u32(out, static_cast<std::uint32_t>(s.size()));
     out.insert(out.end(), s.begin(), s.end());
 }
@@ -35,8 +40,12 @@ class Reader {
    public:
     explicit Reader(std::span<const std::uint8_t> data) : data_(data) {}
 
+    [[nodiscard]] std::size_t remaining() const noexcept {
+        return data_.size() - pos_;
+    }
+
     [[nodiscard]] bool read_bytes(void* dst, std::size_t n) noexcept {
-        if (n > data_.size() - pos_) {
+        if (n > remaining()) {
             return false;
         }
         if (n != 0) {
@@ -72,7 +81,8 @@ class Reader {
 
     [[nodiscard]] bool read_str(std::string& out) {
         std::uint32_t len = 0;
-        if (!read_u32(len) || len > data_.size() - pos_) {
+        if (!read_u32(len) ||
+            static_cast<std::size_t>(len) > remaining()) {
             return false;
         }
         out.assign(reinterpret_cast<const char*>(data_.data() + pos_), len);
@@ -93,6 +103,17 @@ class Reader {
 }  // namespace
 
 std::vector<std::uint8_t> serialize_manifest(const Manifest& manifest) {
+    constexpr std::size_t kMaxCount =
+        std::numeric_limits<std::uint32_t>::max();
+    if (manifest.source_paths.size() != manifest.source_hashes.size()) {
+        throw std::invalid_argument(
+            "manifest source path and hash counts differ");
+    }
+    if (manifest.source_paths.size() > kMaxCount ||
+        manifest.deps.size() > kMaxCount) {
+        throw std::length_error("manifest vector exceeds 32-bit count");
+    }
+
     std::vector<std::uint8_t> out;
     out.reserve(256);
 
@@ -147,7 +168,9 @@ std::optional<Manifest> deserialize_manifest(
     }
 
     std::uint32_t path_count = 0;
-    if (!r.read_u32(path_count) || path_count > kMaxVectorLen) {
+    if (!r.read_u32(path_count) || path_count > kMaxVectorLen ||
+        static_cast<std::size_t>(path_count) >
+            r.remaining() / sizeof(std::uint32_t)) {
         return std::nullopt;
     }
     m.source_paths.resize(path_count);
@@ -158,7 +181,9 @@ std::optional<Manifest> deserialize_manifest(
     }
 
     std::uint32_t hash_count = 0;
-    if (!r.read_u32(hash_count) || hash_count != path_count) {
+    if (!r.read_u32(hash_count) || hash_count != path_count ||
+        static_cast<std::size_t>(hash_count) >
+            r.remaining() / Hash::SIZE) {
         return std::nullopt;
     }
     m.source_hashes.resize(hash_count);
@@ -175,7 +200,9 @@ std::optional<Manifest> deserialize_manifest(
     }
 
     std::uint32_t dep_count = 0;
-    if (!r.read_u32(dep_count) || dep_count > kMaxVectorLen) {
+    if (!r.read_u32(dep_count) || dep_count > kMaxVectorLen ||
+        static_cast<std::size_t>(dep_count) >
+            r.remaining() / (sizeof(std::uint32_t) + Hash::SIZE)) {
         return std::nullopt;
     }
     m.deps.resize(dep_count);

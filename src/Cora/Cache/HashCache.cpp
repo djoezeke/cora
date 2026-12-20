@@ -28,6 +28,8 @@ struct FileMeta {
     std::int32_t mtime_nsec = 0;
     std::uint64_t inode = 0;
     std::uint64_t size = 0;
+
+    bool operator==(const FileMeta&) const = default;
 };
 
 // Layout: magic(4) + version(4) + mtime_sec(8) + mtime_nsec(4) +
@@ -129,6 +131,12 @@ void write_u64_le(std::uint8_t* dst, std::uint64_t v) noexcept {
 [[nodiscard]] std::optional<Hash> read_hint_if_matching(
     const std::filesystem::path& hint_path, const FileMeta& expected) {
     try {
+        std::error_code ec;
+        const std::uintmax_t hint_size =
+            std::filesystem::file_size(hint_path, ec);
+        if (ec || hint_size != kHintSize) {
+            return std::nullopt;
+        }
         const std::vector<std::uint8_t> bytes =
             support::read_file_bytes(hint_path);
         if (bytes.size() != kHintSize) {
@@ -239,8 +247,20 @@ Hash HashCache::content_hash(const std::filesystem::path& path) {
     const std::string key = normalized.generic_string();
     const std::filesystem::path hint_path = hint_path_for(path);
 
-    const std::optional<FileMeta> before = query_file_meta(path);
-    if (before.has_value()) {
+    constexpr int kMaxAttempts = 4;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+        const std::optional<FileMeta> before = query_file_meta(path);
+        if (!before.has_value()) {
+            const std::optional<Hash> digest = hash_file(path);
+            if (!digest.has_value()) {
+                throw support::CacheError("cannot read file '" +
+                                          path.string() + "'");
+            }
+            return *digest;
+        }
+
+        bool memory_hit = false;
+        Hash memory_hash;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             const auto it = memory_.find(key);
@@ -251,40 +271,60 @@ Hash HashCache::content_hash(const std::filesystem::path& path) {
                                      entry.inode == before->inode &&
                                      entry.size == before->size;
                 if (matches) {
-                    return entry.hash;
+                    memory_hit = true;
+                    memory_hash = entry.hash;
+                } else {
+                    memory_.erase(it);
                 }
-                memory_.erase(it);
             }
+        }
+        if (memory_hit) {
+            const std::optional<FileMeta> confirm = query_file_meta(path);
+            if (confirm.has_value() && *confirm == *before) {
+                return memory_hash;
+            }
+            continue;
         }
 
         if (const std::optional<Hash> cached =
                 read_hint_if_matching(hint_path, *before)) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            memory_[key] = MemoryEntry{before->mtime_sec, before->mtime_nsec,
-                                       before->inode, before->size, *cached};
-            return *cached;
+            const std::optional<FileMeta> confirm = query_file_meta(path);
+            if (confirm.has_value() && *confirm == *before) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                memory_[key] =
+                    MemoryEntry{before->mtime_sec, before->mtime_nsec,
+                                before->inode, before->size, *cached};
+                return *cached;
+            }
+            continue;
         }
+
+        const std::optional<Hash> digest = hash_file(path);
+        if (!digest.has_value()) {
+            throw support::CacheError("cannot read file '" + path.string() +
+                                      "'");
+        }
+
+        const std::optional<FileMeta> after = query_file_meta(path);
+        if (after.has_value() && *after == *before) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                memory_[key] =
+                    MemoryEntry{after->mtime_sec, after->mtime_nsec,
+                                after->inode, after->size, *digest};
+            }
+            try {
+                write_hint_record(cache_root_, hint_path, *after, *digest);
+            } catch (const support::CacheError&) {
+                // Hint updates are best-effort; never fail content hashing.
+            }
+            return *digest;
+        }
+        // Metadata changed while streaming the file; the digest cannot be
+        // safely paired with either snapshot. Retry from a fresh snapshot.
     }
 
-    const std::optional<Hash> digest = hash_file(path);
-    if (!digest.has_value()) {
-        throw support::CacheError("cannot read file '" + path.string() + "'");
-    }
-
-    const std::optional<FileMeta> after = query_file_meta(path);
-    if (after.has_value()) {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            memory_[key] = MemoryEntry{after->mtime_sec, after->mtime_nsec,
-                                       after->inode, after->size, *digest};
-        }
-        try {
-            write_hint_record(cache_root_, hint_path, *after, *digest);
-        } catch (const support::CacheError&) {
-            // Hint updates are best-effort; never fail content hashing.
-        }
-    }
-
-    return *digest;
+    throw support::CacheError("file changed while hashing '" + path.string() +
+                              "'");
 }
 }  // namespace cora::cache

@@ -283,7 +283,11 @@ struct DeclRecord {
             throw std::runtime_error("invalid CIR declaration kind");
         }
         record.kind = static_cast<DeclKind>(kind_byte);
-        record.is_export = reader.u8() != 0;
+        const std::uint8_t export_byte = reader.u8();
+        if (export_byte > 1) {
+            throw std::runtime_error("invalid CIR declaration export flag");
+        }
+        record.is_export = export_byte != 0;
         const std::uint8_t flags = reader.u8();
         if ((flags & ~3U) != 0) {
             throw std::runtime_error("invalid CIR declaration flags");
@@ -335,6 +339,13 @@ struct DeclRecord {
 
     // chunks
     const std::uint32_t chunk_count = reader.u32();
+    for (const DeclRecord& record : records) {
+        if (record.chunk_index != NO_DECL &&
+            record.chunk_index >= chunk_count) {
+            throw std::runtime_error(
+                "CIR declaration chunk index is out of bounds");
+        }
+    }
     reader.requireEntries(chunk_count, c_chunk_header_size);
     std::vector<ChunkHeader> headers(chunk_count);
     for (ChunkHeader& chunk : headers) {
