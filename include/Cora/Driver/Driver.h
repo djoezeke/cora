@@ -1,19 +1,23 @@
 /**
  * @file Driver.h
- * @brief Declares the command-line driver: option parsing, source-to-CIR
+ * @brief Declares the Cora command-line driver: option parsing, source-to-CIR
  *        lowering, and the top-level `run` entry point.
  *
- * The driver is the user-facing shell around the front end. It parses argv,
- * loads each input, parses and lowers it, and prints either CIR or
+ * The driver is the user-facing shell around the front end. It extends the
+ * generic command-table front controller with Cora's global options, parses
+ * argv, loads each input, parses and lowers it, and prints either CIR, AIR, or
  * diagnostics. `lower_source` is the reusable single-buffer pipeline used by
  * tests and embedders.
  */
 #ifndef CORA_DRIVER_DRIVER_H
 #define CORA_DRIVER_DRIVER_H
 
+#include <Cora/Driver/Argparse.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,10 +86,43 @@ struct DriverOptions {
 [[nodiscard]] std::string driver_version();
 
 /**
- * @brief Top-level compiler driver.
+ * @brief Global options accepted before or after a command name.
+ *
+ * Each parse stage creates its own instance; the parsed values are merged into
+ * the command environment before the command runs.
  */
-class Driver {
+struct GlobalFlags final : GlobalOptions {
+    int verbose = 0;        ///< Verbosity level from -v/--verbose.
+    bool quiet = false;     ///< Suppress non-essential output.
+    std::string color;      ///< Color policy; empty means unchanged.
+    std::string directory;  ///< Working directory from -C/--directory.
+
+    /// @brief Declares the global options on the root parser.
+    void declare(argparse::ArgumentParser& parser) override;
+
+    /// @brief Declares the global options on a command's global-options group.
+    void declare(argparse::ArgumentParser::ArgumentGroup& group) override;
+
+    /// @brief Applies parsed values to the command environment.
+    void merge(Env& env) override;
+
+    /// @brief Compatibility spelling for applying parsed values to `env`.
+    void merge_into(Env& env) const;
+};
+
+/**
+ * @brief Cora-specific command-line front controller.
+ *
+ * Inherits the generic command-table dispatcher and supplies Cora's global
+ * options and command registry. The root invocation compiles source files
+ * directly; `run`, `fmt`, and `vet` are dispatched through the registry.
+ */
+class Driver final : public Application {
    public:
+    Driver() noexcept;
+
+    using Application::run;
+
     /**
      * @brief Parses and lowers one in-memory source buffer.
      *
@@ -106,6 +143,17 @@ class Driver {
                                            std::string_view source_name = {});
 
     /**
+     * @brief Compiles with already-parsed options.
+     *
+     * @param[in] options Fully validated compiler options.
+     * @param[in,out] out Normal-output stream.
+     * @param[in,out] err Diagnostic/error stream.
+     * @return Process exit code: 0 success, 1 failure, 2 usage error.
+     */
+    int execute(const DriverOptions& options, std::ostream& out,
+                std::ostream& err) const;
+
+    /**
      * @brief Runs the command-line compiler.
      *
      * @param[in] argc Argument count.
@@ -114,7 +162,22 @@ class Driver {
      * @param[in,out] err Diagnostic/error stream.
      * @return Process exit code: 0 on success, nonzero on failure.
      */
-    int run(int argc, char** argv, std::ostream& out, std::ostream& err) const;
+    int run(int argc, char** argv, std::ostream& out,
+            std::ostream& err) const;
+
+    /// @overload
+    int run(int argc, const char* const* argv, std::ostream& out,
+            std::ostream& err) const;
+
+    /// @brief Creates Cora's global-option storage for one parse stage.
+    [[nodiscard]] std::unique_ptr<GlobalOptions> createGlobalOptions()
+        const override;
+
+   protected:
+    /// @brief Maps legacy spellings (for example bare `--color`) for the
+    ///        generic parser.
+    [[nodiscard]] std::vector<std::string> normalizeArguments(
+        int argc, const char* const* argv) const override;
 };
 
 }  // namespace cora::driver

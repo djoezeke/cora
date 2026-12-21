@@ -143,9 +143,16 @@ install(TARGETS cora_blake3
 add_library(cora_argparse INTERFACE)
 add_library(Cora::argparse ALIAS cora_argparse)
 target_include_directories(cora_argparse SYSTEM INTERFACE
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/deps/argparse>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/deps/argparse/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_compile_features(cora_argparse INTERFACE cxx_std_17)
+install(TARGETS cora_argparse
+    EXPORT CoraTargets
+)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/deps/argparse/include/argparse"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+)
 
 #------------------------------------------------------------------------------------
 # Configure-time CoraVersion.h generation.

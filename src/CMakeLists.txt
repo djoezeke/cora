@@ -6,6 +6,7 @@ find_package(Threads REQUIRED)
 function(cora_add_component component)
     file(GLOB component_sources CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/Cora/${component}/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Cora/${component}/Commands/*.cpp"
     )
 
     if(NOT component_sources)
@@ -81,6 +82,7 @@ target_link_libraries(CoraDriver PUBLIC
     Cora::Parser
     Cora::Sema
     Cora::Support
+    Cora::argparse
 )
 
 if(WIN32)
