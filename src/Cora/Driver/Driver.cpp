@@ -852,6 +852,28 @@ std::vector<std::string> Driver::normalizeArguments(
     }
     std::vector<std::string> out;
     out.emplace_back(argv[0] != nullptr ? argv[0] : "cora");
+    bool vet_command = false;
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view token =
+            argv[index] != nullptr ? argv[index] : "";
+        if (token == "--") {
+            break;
+        }
+        if (token == "vet") {
+            vet_command = true;
+            break;
+        }
+        if (token == "-C" || token == "--directory" || token == "--color") {
+            if (index + 1 < argc) {
+                ++index;
+            }
+            continue;
+        }
+        if (!token.empty() && token.front() == '-') {
+            continue;
+        }
+        break;
+    }
     bool options_ended = false;
     for (int index = 1; index < argc; ++index) {
         std::string token = argv[index] != nullptr ? argv[index] : "";
@@ -863,6 +885,38 @@ std::vector<std::string> Driver::normalizeArguments(
             options_ended = true;
             out.push_back(std::move(token));
             continue;
+        }
+        if (token == "-Werror") {
+            out.emplace_back("--Werror");
+            continue;
+        }
+        if (vet_command) {
+            // Go's flag package spells multi-letter flags with a single dash.
+            // Accept those spellings for go vet compatibility while keeping
+            // argparse's conventional double-dash option names.
+            constexpr std::string_view go_flags[] = {
+                "-json",        "-printf",   "-shadow",
+                "-unreachable", "-structtag", "-copylocks",
+                "-vettool",     "-fix",      "-tests",
+            };
+            bool rewritten = false;
+            for (const std::string_view flag : go_flags) {
+                if (token == flag) {
+                    token.insert(token.begin(), '-');
+                    rewritten = true;
+                    break;
+                }
+                if (starts_with(token, flag) && token.size() > flag.size() &&
+                    token[flag.size()] == '=') {
+                    token.insert(token.begin(), '-');
+                    rewritten = true;
+                    break;
+                }
+            }
+            if (rewritten) {
+                out.push_back(std::move(token));
+                continue;
+            }
         }
         if (token == "--color") {
             const bool has_next = index + 1 < argc && argv[index + 1] != nullptr;
