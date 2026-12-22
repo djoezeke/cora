@@ -446,16 +446,19 @@ struct AST {
     // -------- Queries / debugging ---------------------------------------
     /// @brief Returns true when at least one parse error was recorded.
     [[nodiscard]] bool hasErrors() const noexcept { return !errors.empty(); }
+
     /// @brief Returns the number of recorded parse errors.
     [[nodiscard]] std::size_t errorCount() const noexcept {
         return errors.size();
     }
+    
     /**
      * @brief Writes a textual dump of the tree to `out`.
      *
      * @param[in,out] out Destination stream.
      */
     void dump(std::ostream& out) const;
+
     /**
      * @brief Validates node, extra-data, token, and span invariants.
      *

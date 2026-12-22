@@ -48,6 +48,7 @@ cora_add_component(CIR)
 cora_add_component(AIR)
 cora_add_component(AstGen)
 cora_add_component(Sema)
+cora_add_component(Fmt)
 cora_add_component(Driver)
 
 target_link_libraries(CoraCore PUBLIC Cora::Support Threads::Threads)
@@ -73,12 +74,19 @@ target_link_libraries(CoraAstGen PUBLIC
 target_link_libraries(CoraSema PUBLIC
     Cora::AIR Cora::CIR Cora::Core Cora::Support
 )
+target_link_libraries(CoraFmt PUBLIC
+    Cora::AST
+    Cora::Core
+    Cora::Parser
+    Cora::Support
+)
 target_link_libraries(CoraDriver PUBLIC
     Cora::AIR
     Cora::AST
     Cora::AstGen
     Cora::CIR
     Cora::Core
+    Cora::Fmt
     Cora::Parser
     Cora::Sema
     Cora::Support
