@@ -51,6 +51,39 @@ cora_add_component(Sema)
 cora_add_component(Fmt)
 cora_add_component(Driver)
 
+file(GLOB CORA_TOOLS_VET_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Cora/Tools/Vet/*.cpp"
+)
+if(NOT CORA_TOOLS_VET_SOURCES)
+    message(FATAL_ERROR "No sources found for CoraToolsVet")
+endif()
+add_library(CoraToolsVet ${CORA_TOOLS_VET_SOURCES})
+add_library("Cora::ToolsVet" ALIAS CoraToolsVet)
+target_include_directories(CoraToolsVet
+    PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CORA_GENERATED_INCLUDE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_compile_features(CoraToolsVet PUBLIC cxx_std_20)
+set_target_properties(CoraToolsVet PROPERTIES
+    CXX_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+    EXPORT_NAME "ToolsVet"
+    FOLDER "Libraries/Cora"
+)
+cora_configure_compiler(CoraToolsVet)
+list(APPEND CORA_COMPONENT_TARGETS CoraToolsVet)
+
+target_link_libraries(CoraToolsVet PUBLIC
+    Cora::AIR
+    Cora::AST
+    Cora::CIR
+    Cora::Core
+    Cora::Sema
+    Cora::Support
+)
+
 target_link_libraries(CoraCore PUBLIC Cora::Support Threads::Threads)
 target_link_libraries(CoraCache
     PUBLIC
@@ -90,6 +123,7 @@ target_link_libraries(CoraDriver PUBLIC
     Cora::Parser
     Cora::Sema
     Cora::Support
+    Cora::ToolsVet
     Cora::argparse
 )
 
