@@ -1,0 +1,5 @@
+func main() -> u32 {
+    return 1;
+    let x: u32 = 2;
+    return x;
+}

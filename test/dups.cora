@@ -1,0 +1,11 @@
+func f() -> u32 {
+    let x := 1;
+    let x := 2;
+    return x;
+}
+func g() -> u32 {
+    return 1;
+}
+func g() -> u32 {
+    return 2;
+}

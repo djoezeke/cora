@@ -4,6 +4,7 @@
  *        aggregates, and implicit conversions.
  */
 #include "Body.h"
+#include "NamePass.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -760,7 +761,13 @@ Val BodyBuilder::entityVal(const Entity& entity, std::string_view name,
         invalid(ref, "'" + std::string(name) + "' is not public");
         return bad();
     }
-    if (!m_a.resolve(entity.decl, m_ctx.at(ref))) {
+    DeclInfo& target = m_a.decls[entity.decl];
+    if (target.sig == State::Failed) {
+        m_poisoned = true;
+        return bad();
+    }
+    if (target.sig != State::Done &&
+        !m_a.resolve(entity.decl, m_ctx.at(ref))) {
         return bad();
     }
     const DeclInfo& info = m_a.decls[entity.decl];
@@ -789,37 +796,33 @@ std::optional<Val> BodyBuilder::tryStatic(cir::Ref ref) {
         return std::nullopt;
     }
     const Op op = m_chunk.op[ref];
-    const cir::InstData data = m_chunk.data[ref];
-    if (op == Op::DeclRef) {
-        const std::string_view name = str(data.a);
-        return entityVal(m_a.lookup(m_ctx.module, name), name, ref);
-    }
-    if (op != Op::FieldAccess || !valid(data.a) ||
-        (m_chunk.op[data.a] != Op::DeclRef &&
-         m_chunk.op[data.a] != Op::FieldAccess)) {
+    if (op != Op::DeclRef && op != Op::FieldAccess) {
         return std::nullopt;
     }
-    const std::optional<Val> base = tryStatic(data.a);
-    if (!base) {
-        return std::nullopt;
-    }
-    const std::string_view member = str(data.b);
-    if (base->kind == VK::Poison) {
-        return bad();
-    }
-    if (base->kind == VK::Module) {
-        return entityVal(m_a.lookupIn(m_ctx.module, base->index, member),
-                         member, ref);
-    }
-    if (base->kind == VK::Type) {
-        const Entity entity = m_a.lookupMember(base->type, member);
-        if (entity.kind == Entity::Kind::None) {
-            err(DiagID::err_no_such_member, ref, std::string(member));
+    const NameBinding* binding =
+        m_a.names_pass != nullptr ? m_a.names_pass->binding(m_ctx, ref)
+                                  : nullptr;
+    if (binding == nullptr) {
+        if (op == Op::DeclRef) {
             return bad();
         }
-        return entityVal(entity, member, ref);
+        return std::nullopt;
     }
-    return std::nullopt;
+    switch (binding->kind) {
+        case NameBinding::Kind::Error:
+            return bad();
+        case NameBinding::Kind::Entity: {
+            const cir::InstData data = m_chunk.data[ref];
+            const std::string_view name =
+                op == Op::DeclRef ? str(data.a) : str(data.b);
+            return entityVal(binding->entity, name, ref);
+        }
+        default:
+            if (op == Op::DeclRef) {
+                return bad();
+            }
+            return std::nullopt;
+    }
 }
 
 Val BodyBuilder::readGlobal(std::uint32_t decl, cir::Ref ref) {

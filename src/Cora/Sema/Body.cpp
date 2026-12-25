@@ -5,6 +5,7 @@
  *        function bodies and compile-time expressions.
  */
 #include "Body.h"
+#include "AirBuildPass.h"
 
 #include <algorithm>
 #include <cstring>
@@ -326,10 +327,9 @@ void BodyBuilder::evalMember(std::span<const cir::Ref> members,
     const Op op = m_chunk.op[member];
     const bool implicit_return = op == Op::Ret && m_chunk.data[member].b == 1 &&
                                  m_chunk.data[member].a == cir::VOID_REF;
-    if (!live() && !m_warned_dead && op != Op::RunDefer && !implicit_return) {
-        m_warned_dead = true;
-        m_a.report(DiagID::warn_unreachable_code, m_ctx.at(member),
-                   diag::format_diag(DiagID::warn_unreachable_code));
+    if (!live() && m_unreachable_src == cir::VOID_REF && op != Op::RunDefer &&
+        !implicit_return) {
+        m_unreachable_src = member;
     }
     if (op == Op::Alloca) {
         cir::Ref init = cir::VOID_REF;
@@ -820,15 +820,14 @@ Val BodyBuilder::evalRet(cir::Ref ref) {
     };
 
     if (value_ref == cir::VOID_REF) {
-        if (implicit && !live()) {
-            return Val{VK::Void};
-        }
-        if (m_ret != void_type) {
-            if (implicit) {
-                err(DiagID::err_missing_return, ref, m_a.name(m_ret));
-            } else {
-                mismatch(ref, m_ret, void_type);
+        if (implicit) {
+            if (!live()) {
+                return Val{VK::Void};
             }
+            m_implicit_returns.push_back(ref);
+        }
+        if (m_ret != void_type && !implicit) {
+            mismatch(ref, m_ret, void_type);
             m_poisoned = true;
         }
         leave();
@@ -886,100 +885,32 @@ Val BodyBuilder::evalDefer(cir::Ref ref) {
 // -----------------------------------------------------------------------
 // Completion
 // -----------------------------------------------------------------------
-void BodyBuilder::assemble(air::Body& out) {
-    // Keep only the blocks reachable from the entry.
-    std::vector<char> reached(m_blocks.size(), 0);
-    std::vector<BlockId> pending{0};
-    reached[0] = 1;
-    const auto visit = [&](BlockId target) {
-        if (target < reached.size() && reached[target] == 0) {
-            reached[target] = 1;
-            pending.push_back(target);
-        }
-    };
-    while (!pending.empty()) {
-        const BlockId id = pending.back();
-        pending.pop_back();
-        const BB& block = m_blocks[id];
-        if (!block.terminated) {
-            continue;
-        }
-        const air::Terminator& t = block.terminator;
-        switch (t.kind) {
-            case air::TerminatorKind::Goto:
-                visit(t.a);
-                break;
-            case air::TerminatorKind::Switch:
-                for (std::uint32_t i = 0; i < t.c; ++i) {
-                    visit(m_body.cases[t.b + i].target);
-                }
-                visit(t.d);
-                break;
-            case air::TerminatorKind::Call:
-                visit(m_body.calls[t.a].next);
-                break;
-            case air::TerminatorKind::Assert:
-                visit(t.b);
-                break;
-            default:
-                break;
-        }
-    }
-    std::vector<BlockId> renumber(m_blocks.size(), air::c_no_id);
-    BlockId count = 0;
-    for (BlockId id = 0; id < m_blocks.size(); ++id) {
-        if (reached[id] != 0) {
-            renumber[id] = count++;
-        }
-    }
-    const auto remap = [&](std::uint32_t& target) {
-        target = renumber[target];
-    };
-
-    for (BlockId id = 0; id < m_blocks.size(); ++id) {
-        if (reached[id] == 0) {
-            continue;
-        }
-        BB& block = m_blocks[id];
+air::Body BodyBuilder::materializeBody() {
+    air::Body out = std::move(m_body);
+    out.blocks.clear();
+    out.terminator_src.clear();
+    out.blocks.reserve(m_blocks.size());
+    out.terminator_src.reserve(m_blocks.size());
+    for (const BB& block : m_blocks) {
         air::BasicBlock result;
         result.statements.start =
-            static_cast<std::uint32_t>(m_body.statements.size());
+            static_cast<std::uint32_t>(out.statements.size());
         result.statements.count =
             static_cast<std::uint32_t>(block.statements.size());
-        m_body.statements.insert(m_body.statements.end(),
-                                 block.statements.begin(),
-                                 block.statements.end());
-        m_body.statement_src.insert(m_body.statement_src.end(),
-                                    block.sources.begin(), block.sources.end());
-        air::Terminator t = block.terminator;
-        if (!block.terminated) {
-            t = air::Terminator{};
-            t.kind = air::TerminatorKind::Unreachable;
+        out.statements.insert(out.statements.end(), block.statements.begin(),
+                              block.statements.end());
+        out.statement_src.insert(out.statement_src.end(), block.sources.begin(),
+                                 block.sources.end());
+        if (block.terminated) {
+            result.terminator = block.terminator;
+        } else {
+            result.terminator = air::Terminator{};
+            result.terminator.kind = air::TerminatorKind::Unreachable;
         }
-        switch (t.kind) {
-            case air::TerminatorKind::Goto:
-                remap(t.a);
-                break;
-            case air::TerminatorKind::Switch:
-                for (std::uint32_t i = 0; i < t.c; ++i) {
-                    remap(m_body.cases[t.b + i].target);
-                }
-                remap(t.d);
-                break;
-            case air::TerminatorKind::Call:
-                remap(m_body.calls[t.a].next);
-                break;
-            case air::TerminatorKind::Assert:
-                remap(t.b);
-                break;
-            default:
-                break;
-        }
-        result.terminator = t;
-        m_body.blocks.push_back(result);
-        m_body.terminator_src.push_back(block.terminator_src);
+        out.blocks.push_back(result);
+        out.terminator_src.push_back(block.terminator_src);
     }
-    out = std::move(m_body);
+    return out;
 }
 
 void BodyBuilder::prepareComptime() {
@@ -1074,8 +1005,7 @@ ConstResult BodyBuilder::finishConst(Val value, TypeId expected, cir::Ref src,
     if (m_poisoned) {
         return {};
     }
-    air::Body body;
-    assemble(body);
+    air::Body body = AirConstructionPass::finalizeBody(materializeBody());
     const CtOutcome outcome = m_a.interpret(body, run_type, m_ctx.at(src));
     if (!outcome.ok) {
         m_a.reportCtError(outcome.error, m_ctx.at(src));
@@ -1116,7 +1046,7 @@ ConstResult BodyBuilder::evalComptimeInst(cir::Ref inst) {
     return result;
 }
 
-bool BodyBuilder::buildFunction(std::uint32_t decl_index) {
+bool BodyBuilder::checkFunction(std::uint32_t decl_index, CheckedBody& out) {
     DeclInfo& info = m_a.decls[decl_index];
     const std::size_t errors = m_a.errorCount();
     const cir::Ref fn = Analyzer::functionInst(m_chunk);
@@ -1161,30 +1091,28 @@ bool BodyBuilder::buildFunction(std::uint32_t decl_index) {
     enter(entry);
     (void)eval(view.body);
     if (live()) {
-        // The lowering always ends a body with `Ret`; this is a safety net.
+        // The lowering always ends a body with `Ret`; this is a safety net
+        // for malformed or partial source. Treat it as an implicit return so
+        // the control-flow pass diagnoses a missing value deterministically.
         if (m_ret != m_pool.void_type()) {
-            err(DiagID::err_missing_return, fn, m_a.name(m_ret));
-            m_poisoned = true;
+            m_implicit_returns.push_back(fn);
         }
         killScopes(0, fn);
         air::Terminator terminator;
         terminator.kind = air::TerminatorKind::Return;
         finish(terminator, fn);
     }
-    const bool ok = !m_poisoned && m_a.errorCount() == errors;
-    assemble(m_a.out.functions[info.air].body);
-    return ok;
+    out.built = true;
+    out.poisoned = m_poisoned || m_a.errorCount() != errors;
+    out.implicit_returns = std::move(m_implicit_returns);
+    out.unreachable_src = m_unreachable_src;
+    out.body = materializeBody();
+    return !out.poisoned;
 }
 
 // -----------------------------------------------------------------------
 // Analyzer entry points
 // -----------------------------------------------------------------------
-bool Analyzer::buildFunction(std::uint32_t decl) {
-    const Ctx ctx = contextOf(decls[decl]);
-    BodyBuilder builder(*this, ctx, BodyBuilder::Mode::Function, nullptr);
-    return builder.buildFunction(decl);
-}
-
 ConstResult Analyzer::evalExpr(const Ctx& ctx, cir::Ref expr, TypeId expected,
                                BodyBuilder* parent) {
     std::uint32_t& depth = activeDepth();

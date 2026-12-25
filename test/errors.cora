@@ -1,0 +1,12 @@
+struct Point {
+    x: u32,
+}
+func main() -> u32 {
+    let p: Point = Point { x: 1 };
+    let a := p.y;
+    let b := p;
+    return f(a, b);
+}
+func f(x: u32) -> u32 {
+    return x;
+}

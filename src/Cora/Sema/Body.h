@@ -66,8 +66,8 @@ class BodyBuilder {
     BodyBuilder(Analyzer& analyzer, const Ctx& ctx, Mode mode,
                 BodyBuilder* parent);
 
-    /// @brief Builds the body of function declaration `decl`.
-    bool buildFunction(std::uint32_t decl);
+    /// @brief Type-checks function declaration `decl` into `out`.
+    bool checkFunction(std::uint32_t decl, CheckedBody& out);
     /// @brief Evaluates `expr` at compile time.
     ConstResult evalExpression(cir::Ref expr, TypeId expected);
     /// @brief Evaluates a `Comptime` instruction.
@@ -270,7 +270,7 @@ class BodyBuilder {
     [[nodiscard]] TypeId defaultType(const Val& value, cir::Ref src);
 
     // ---- completion ---------------------------------------------------------
-    void assemble(air::Body& out);
+    [[nodiscard]] air::Body materializeBody();
     ConstResult finishConst(Val value, TypeId expected, cir::Ref src,
                             bool force_run);
     void prepareComptime();
@@ -298,9 +298,10 @@ class BodyBuilder {
     std::size_t m_depth = 0;
     unsigned m_defer_depth = 0;
     std::size_t m_defer_loop_floor = 0;
-    bool m_warned_dead = false;
     bool m_poisoned = false;
     LocalId m_void_temp = air::c_no_id;
+    std::vector<cir::Ref> m_implicit_returns;
+    cir::Ref m_unreachable_src = cir::VOID_REF;
 };
 
 }  // namespace cora::sema

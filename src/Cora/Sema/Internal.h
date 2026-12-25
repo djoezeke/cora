@@ -37,6 +37,8 @@ using support::ValueId;
 using support::ValueTag;
 
 class BodyBuilder;
+class NameResolutionPass;
+class TypeResolutionPass;
 
 /// @brief Where a diagnostic points: an instruction of one chunk.
 struct Pos {
@@ -71,6 +73,27 @@ enum class BodyStatus : std::uint8_t {
     Building,  ///< Owned by one worker thread.
     Done,      ///< Body assembled and immutable.
     Failed,    ///< Body failed; calls return null.
+};
+
+/// @brief One resolved import entry.
+struct ImportInfo {
+    std::string name;                  ///< As written.
+    std::uint32_t target = 0;          ///< Module index.
+    bool resolved = false;             ///< True when a module matched.
+    std::vector<std::string> symbols;  ///< `::{a, b}` names.
+};
+
+/// @brief Raw per-function CFG and facts handed between passes.
+///
+/// The type-checking pass produces this unpruned CFG. Control-flow,
+/// definite-initialization, and validation passes analyze it, and the AIR
+/// construction pass finalizes it into `air::Module`.
+struct CheckedBody {
+    air::Body body;             ///< Raw control-flow graph (unpruned).
+    bool built = false;         ///< True when a body was produced.
+    bool poisoned = false;      ///< The checker reported an error.
+    std::vector<cir::Ref> implicit_returns;  ///< Implicit `Ret` sources.
+    cir::Ref unreachable_src = cir::VOID_REF;  ///< First dead statement.
 };
 
 /// @brief What the analyzer knows about one top-level declaration.
@@ -217,6 +240,15 @@ class Analyzer {
     std::vector<Diagnostic> diagnostics;       ///< Collected output.
     std::uint32_t comptime_depth = 0;          ///< Serial nested evaluations.
 
+    // Tables filled by the declaration, import, and type passes.
+    std::vector<std::unordered_map<std::string, std::uint32_t>> m_by_key;
+    std::vector<std::vector<ImportInfo>> m_imports;
+    std::unordered_map<TypeId, std::uint32_t> m_struct_decl;
+
+    // Pass objects live for the duration of `run()`.
+    NameResolutionPass* names_pass = nullptr;
+    TypeResolutionPass* types_pass = nullptr;
+
     // Function-body coordination shared by serial and parallel phases.
     std::mutex m_body_mutex;
     std::condition_variable m_body_cv;
@@ -233,24 +265,6 @@ class Analyzer {
     std::mutex m_diag_mutex;
 
    private:
-    struct ImportInfo {
-        std::string name;                  ///< As written.
-        std::uint32_t target = 0;          ///< Module index.
-        bool resolved = false;             ///< True when a module matched.
-        std::vector<std::string> symbols;  ///< `::{a, b}` names.
-    };
-
-    void collect();
-    void registerDecls(std::uint32_t module);
-    [[nodiscard]] std::string receiverOwner(const cir::Chunk& chunk) const;
-    [[nodiscard]] std::uint32_t findKey(std::uint32_t module,
-                                        std::string_view key) const;
-    bool resolveStruct(std::uint32_t decl);
-    bool resolveAlias(std::uint32_t decl);
-    bool resolveFunction(std::uint32_t decl);
-    bool resolveGlobal(std::uint32_t decl);
-    bool containsByValue(TypeId type, TypeId target, int depth) const;
-    void resolveDeclarations();
     void buildBodies(core::WorkerPool* workers);
     /// @brief Returns the cycle a wait would close, or empty when it is safe.
     [[nodiscard]] std::vector<std::uint32_t> waitCycleLocked(
@@ -259,10 +273,6 @@ class Analyzer {
     /// @brief Reports a dependency cycle at a deterministic member.
     void reportBodyCycle(const Pos& from,
                          std::vector<std::uint32_t> functions);
-
-    std::vector<std::unordered_map<std::string, std::uint32_t>> m_by_key;
-    std::vector<std::vector<ImportInfo>> m_imports;
-    std::unordered_map<TypeId, std::uint32_t> m_struct_decl;
 };
 
 }  // namespace cora::sema

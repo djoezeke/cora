@@ -1,0 +1,7 @@
+func main(cond: bool) -> u32 {
+    let x: u32;
+    if (cond) {
+        x = 1;
+    }
+    return x;
+}

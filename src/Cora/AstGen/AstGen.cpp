@@ -853,12 +853,12 @@ cir::Ref AstGen::lowerBlock(ast::NodeIndex node, bool function_body,
     const ast::IndexList statements =
         m_ast.extraList(m_ast.data(node).list.start);
     bool returned = false;
+    bool terminated = false;
     for (std::size_t index = 0; index < statements.count; ++index) {
         const ast::NodeIndex statement = statements[index];
-        if (endsWithTerminator(members)) {
-            break;
-        }
-        const bool is_tail = function_body && index + 1 == statements.count &&
+        const bool dead = terminated;
+        const bool is_tail = function_body && !dead &&
+                             index + 1 == statements.count &&
                              statement != ast::Node::NNull &&
                              m_ast.tag(statement) == NodeTag::ExprStmt &&
                              m_ast.data(statement).pair.a != ast::Node::NNull;
@@ -867,17 +867,21 @@ cir::Ref AstGen::lowerBlock(ast::NodeIndex node, bool function_body,
             runAllDefers(members);
             members.push_back(emit(cir::Op::Ret, value, 0, statement));
             returned = true;
+            terminated = true;
         } else {
             lowerStmt(statement, members);
+            if (endsWithTerminator(members)) {
+                terminated = true;
+            }
         }
     }
 
     if (function_body && !returned) {
-        if (!endsWithTerminator(members)) {
+        if (!terminated) {
             runAllDefers(members);
             members.push_back(emit(cir::Op::Ret, cir::VOID_REF, 1, node));
         }
-    } else if (!function_body && !endsWithTerminator(members)) {
+    } else if (!function_body && !terminated) {
         const Scope& scope = m_scopes.back();
         for (const cir::Ref defer : std::views::reverse(scope.defers)) {
             members.push_back(emit(cir::Op::RunDefer, defer, 0, node));
